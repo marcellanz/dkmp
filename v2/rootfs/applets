@@ -1,0 +1,6 @@
+sh ash mount umount hostname ifconfig route ping arp ip nc
+cat echo ls cp mv rm mkdir rmdir ln touch chmod pwd
+ps kill killall pidof sleep usleep uptime top free dmesg date time timeout nohup
+sed grep awk head tail wc sort uniq cut tr tee xargs seq expr test [ printf yes true false
+hexdump od md5sum dd vi more less clear reset tty stty id uname env which
+setsid cttyhack reboot halt poweroff

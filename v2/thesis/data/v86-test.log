@@ -1,0 +1,11 @@
+ok   3 nodes boot to a shell in v86 (3.4 s)
+ok   the hub decodes hello packets of all nodes
+ok   csd on node1 knows all nodes can run the program
+ok   whereami started on node1 runs on node2
+ok   its exit status comes back
+ok   files and pipes of the origin node are reachable
+ok   a signal to the shadow task ends the distributed process
+ok   mandel runs to completion
+ok   the hub saw the DKM conversation
+
+all checks passed, 214 frames through the hub, 6.1 s

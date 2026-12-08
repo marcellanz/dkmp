@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Tasks for building and running DKM (https://taskfile.dev).
+#
+#   task --list            what there is
+#   task setup build       first time
+#   task up                three nodes under QEMU
+#   task run -- 1 whereami one command on node1
+#   task test              the function tests
+#   task web               serve the browser demo on port 8080
+#
+# The paths below are the ones of the sbx sandbox; override them in the
+# environment (DKM_KSRC=... task build) on another machine.
+version: '3'
+
+env:
+  DKM_KSRC: '{{.DKM_KSRC | default "/home/agent/src/linux"}}'
+  DKM_BUILD: '{{.DKM_BUILD | default "/home/agent/build"}}'
+  DKM_TOOLS: '{{.DKM_TOOLS | default "/home/agent/tools"}}'
+
+vars:
+  NODES: '{{.NODES | default "3"}}'
+  PORT: '{{.PORT | default "8080"}}'
+
+tasks:
+  default:
+    desc: List the tasks
+    cmds:
+      - task --list
+    silent: true
+
+  setup:
+    desc: Install the tools, fetch musl/busybox/v86, clone the kernel and apply the DKM patch
+    cmds:
+      - sh scripts/setup.sh {{.CLI_ARGS}}
+
+  build:
+    desc: Build kernel, daemons and initramfs; copy the images to web/images
+    cmds:
+      - sh scripts/build.sh all
+
+  build:kernel:
+    desc: Build only the kernel (bzImage)
+    cmds:
+      - sh scripts/build.sh kernel
+
+  build:user:
+    desc: Build only csd, ikcd, csm and the demo programs
+    cmds:
+      - sh scripts/build.sh user
+
+  build:initramfs:
+    desc: Rebuild the user programs and the initramfs
+    cmds:
+      - sh scripts/build.sh initramfs
+
+  patch:
+    desc: Export the kernel change from the kernel tree to kernel/linux-7.4_dkm.patch
+    cmds:
+      - sh scripts/export-patch.sh
+
+  up:
+    desc: Start the hub and NODES (default 3) nodes under QEMU
+    cmds:
+      - python3 scripts/cluster.py up -n {{.NODES}} {{.CLI_ARGS}}
+
+  down:
+    desc: Stop the cluster
+    cmds:
+      - python3 scripts/cluster.py down
+
+  status:
+    desc: Show which nodes run and the hub's frame counters
+    cmds:
+      - python3 scripts/cluster.py status
+
+  run:
+    desc: 'Run a shell command on a node: task run -- 1 "whereami"'
+    cmds:
+      - python3 scripts/cluster.py run {{.CLI_ARGS}}
+
+  console:
+    desc: 'Interactive console of a node, Ctrl-] to leave: task console -- 1'
+    interactive: true
+    cmds:
+      - python3 scripts/cluster.py console {{.CLI_ARGS}}
+
+  log:
+    desc: 'Last lines of a node''s console log: task log -- 1'
+    cmds:
+      - python3 scripts/cluster.py log {{.CLI_ARGS}}
+
+  hub:
+    desc: 'Send a command to the hub: task hub -- "drop 20 7876" | "stats"'
+    cmds:
+      - python3 scripts/cluster.py hub {{.CLI_ARGS}}
+
+  demo:
+    desc: Start a cluster and show one program being distributed
+    cmds:
+      - python3 scripts/cluster.py down
+      - python3 scripts/cluster.py up -n {{.NODES}}
+      - sleep 8
+      - python3 scripts/cluster.py run 1 "cat /proc/dkm; csm node1 ls .alive; csm node1 set .config.force_node node2; whereami; mandel -w 60 -h 12 -i 300; csm node1 del .config.force_node"
+      - echo "cluster left running; 'task console -- 1' to look around, 'task down' to stop"
+
+  test:
+    desc: Run the function tests on a fresh 3-node cluster (about 5 minutes)
+    cmds:
+      - python3 -u scripts/test.py {{.CLI_ARGS}}
+
+  web:
+    desc: Serve the browser demo on PORT (default 8080)
+    cmds:
+      - echo "open http://localhost:{{.PORT}} (from the host, after 'sbx port publish <sandbox> {{.PORT}}:{{.PORT}}' if this runs in a sandbox)"
+      - python3 -m http.server {{.PORT}} --bind 0.0.0.0 -d web
+
+  web:test:
+    desc: Run the cluster in the browser emulator under Node.js, without a browser
+    cmds:
+      - node web/test/v86-cluster.cjs {{.NODES}}
+
+  web:check:
+    desc: Open the demo page in headless Chromium and check it (needs chromium and puppeteer-core)
+    cmds:
+      - sh scripts/web-check.sh
+
+  thesis:
+    desc: Typeset thesis/dkm-2026.pdf (takes the numbers from the last test run)
+    cmds:
+      - python3 scripts/results2tex.py
+      - cd thesis && latexmk -pdf -interaction=nonstopmode -halt-on-error dkm-2026.tex
+
+  clean:
+    desc: Remove the built user programs and LaTeX by-products (not the kernel build)
+    cmds:
+      - rm -rf "$DKM_BUILD/user" "$DKM_BUILD/initramfs.cpio.gz" "$DKM_BUILD/initramfs.list"
+      - cd thesis && latexmk -c dkm-2026.tex || true

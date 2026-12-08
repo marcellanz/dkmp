@@ -1,0 +1,7 @@
+# Keep LF everywhere: the scripts and the init run inside Linux.
+* text=auto eol=lf
+*.pdf binary
+*.wasm binary
+*.bin binary
+*.gz binary
+web/images/* binary

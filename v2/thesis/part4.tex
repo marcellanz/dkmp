@@ -1,0 +1,363 @@
+% Sections 9-11: function tests, installation, experience report, references
+
+\section{Definition and results of the function tests}
+
+The corresponding section of the 1999 report is one sentence: no function tests are
+defined. They are defined now, in \code{scripts/test.py}, and are run against three nodes
+under QEMU connected by the software hub. Each check types commands on the serial
+consoles of the nodes and examines what comes back; nothing in the guests is specific to
+testing except \code{dkmtest}, a small program that plays the role of the ikcd towards
+the kernel.
+
+The checks are in seven groups:
+
+\begin{description}[leftmargin=1.2cm,style=nextline]
+\item[T1 Discovery] Every node finds the others through hello packets; values asked from
+  other nodes arrive; \code{csm} reads and changes a database over the network.
+\item[T2 Capabilities] Registered programs are found executable everywhere; a node that
+  lacks a program is dropped from its list of capable nodes and is not chosen even when
+  placement is forced to it.
+\item[T3 kii] Without an ikcd every program runs locally. A request makes the round trip
+  through \code{DKM\_GET\_REQ}, \code{DKM\_GET\_ARGS} and \code{DKM\_PUT\_RESP}. A request
+  that is never answered, a remote creation that nobody carries out and a daemon that
+  dies with a request pending all end in a local start of the program.
+\item[T4 Distribution] An idle node runs its own programs. With one processor-bound
+  process on it, the next registered program is started on another node, prints to the
+  terminal it was started from and reports the host name of its origin. The two tasks
+  show their roles in \code{/proc}.
+\item[T5 Transparency] Exit status; pipes; a file that exists only on the origin node;
+  relative paths; redirection; \resBlobSize{} of random data read and written through the
+  shadow task and compared by checksum; \code{SIGTERM} and \code{SIGKILL} to the shadow
+  task; input typed on the terminal, Ctrl-D and Ctrl-C.
+\item[T6 Loss] The hub drops 20\,\% of the frames that belong to ikcd traffic. Ten
+  distributed runs must each produce their one line of output and the right exit status,
+  and a file must arrive unchanged.
+\item[T7 Throughput] Six processor-bound jobs, first all on one node, then distributed by
+  the arbiter.
+\end{description}
+
+\subsection{Results}
+
+\resChecksPassed{} of \resChecksTotal{} checks passed in the run this document was built
+from (Table~\ref{tab:checks}).
+
+{\small
+\begin{longtable}{@{}llp{118mm}@{}}
+\caption{The function tests and their results}\label{tab:checks}\\
+\toprule
+Test & Result & Check \\
+\midrule
+\endfirsthead
+\toprule
+Test & Result & Check \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\input{checks}
+\end{longtable}
+}
+
+\subsection{Measurements}
+
+The nodes are emulated by instruction translation on a host that does other things as
+well. The numbers in Table~\ref{tab:measurements} describe this setup and are meant to
+show proportions, not to characterise hardware.
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}p{92mm}r@{}}
+\toprule
+Quantity & Value \\
+\midrule
+Three nodes from power-on to a shell, in parallel & \resBoot{} \\
+A request over the kii: from the \code{fork()} of a child to the answer of a test daemon to its \code{execve()} & \resKii{} \\
+Start to exit of a small program, no ikcd running & \resBareExec{} \\
+The same with ikcd and csd, run locally (adds the question to the arbiter) & \resLocalExec{} \\
+The same, run on another node & \resDistExec{} \\
+\resBlobSize{} from a file on the origin node, through a distributed \code{dcat}, into a pipe on the origin node & \resBlobTime{} \\
+T6 as a whole, with 20\,\% of the ikcd frames lost (\resDropped{} frames) & \resLossTime{} \\
+Six jobs on one node & \resJobsOne{} \\
+Six jobs distributed by the arbiter (placement: \resPlacement{}) & \resJobsThree{} \\
+Speed-up & \resSpeedup{} \\
+\bottomrule
+\end{tabular}
+\caption{Measurements from the test run}\label{tab:measurements}
+\end{table}
+
+Three observations.
+
+\textbf{Distribution has a price per process.} Starting a program on another node costs
+the difference between the last two of the three ``start to exit'' lines: one request to prepare the process,
+one to start it, the operations of the program itself and the exit report, each a request
+and a response. For a program that then computes for seconds this does not matter. For a
+program that is done in milliseconds it is all that matters, which is one more reason
+why only registered programs are distributed.
+
+\textbf{Forwarded I/O is slow, as predicted.} The 1999 report says that programs which
+mostly do I/O are poor candidates. Every forwarded read or write is two requests and two
+responses, each through two daemons and two kernels, for at most \resMaxIo{}\,KiB.
+
+\textbf{Processor-bound work scales, when the arbiter is right.} With three nodes, each a
+process on a core of the host, six jobs take \resJobsThree{} instead of \resJobsOne{}, a
+factor of \resSpeedup{}; the arbiter placed two on each node. This is the case DKM was
+designed for. An earlier run of the same test shows the arbiter's blind spot. There the
+distributed half came second, right after node1 had run six jobs by itself for a hundred
+seconds. Node1 was idle again, but its load average of the last minute was not, and the
+arbiter gave it none of the next six jobs: they ran three and three on the other nodes
+and took \resRunOneThree{}, a factor of \resRunOneSpeedup{}. A load average is a memory
+of the past, and for about a minute the arbiter believes it.
+
+\subsection{In the browser}
+
+The same kernel image and initramfs run in the v86 emulator. \code{web/test/v86-cluster.cjs}
+runs three such nodes under Node.js with the hub of the web page and repeats a subset of
+the checks: the nodes find each other, a program started on node1 runs on node2, its exit
+status, the files of the origin node, and a signal. \resVeightySix{}
+\code{web/test/browser-check.cjs} opens the page itself in a headless Chromium, waits for
+the three nodes, starts a program with the page's button and reads the result from the
+page. \resBrowser{}
+
+\section{Overview of the software and installation guide}
+
+\subsection{Requirements}
+
+In 1999: an installed Linux distribution, kernel 2.2.13 with sources and IGMP support,
+a multicast route, the pthread library. In 2026 the nodes are built from nothing and
+need no installation; the requirements are those of the machine that builds them:
+
+\begin{itemize}
+\item a Linux system with GCC for the host and a cross compiler for i686,
+  \code{make}, \code{flex}, \code{bison}, \code{bc}, \code{cpio}, Python~3;
+\item a clone of the Linux kernel at the commit named in the title;
+\item QEMU for i386 (hardware virtualisation is not needed);
+\item for the browser demonstration, any web server for static files.
+\end{itemize}
+
+\code{scripts/setup.sh} installs these on Debian, fetches a C library and BusyBox for the
+guest and the emulator for the browser, clones the kernel and applies the patch.
+
+\subsection{Compilation and running}
+
+\begin{lstlisting}[style=term]
+scripts/setup.sh                      # once
+scripts/build.sh                      # kernel, daemons, initramfs
+scripts/cluster.py up -n 3            # a hub and three nodes
+scripts/cluster.py run 1 "whereami"   # one command on node1
+scripts/cluster.py console 1          # a console; Ctrl-] leaves it
+scripts/test.py                       # the function tests
+scripts/cluster.py down
+\end{lstlisting}
+
+The same steps are available as tasks (\code{task build}, \code{task up},
+\code{task test}, \code{task web}); \code{task --list} shows them.
+
+A node needs no configuration. Its number comes from the kernel command line
+(\code{dkm.node=N}); from that its \code{init} script derives the host name
+\code{node}\emph{N} and the address 10.0.0.\emph{N}, adds the multicast route, writes
+\code{/etc/hosts} and starts the csd and the ikcd. Which programs may be distributed is
+listed in \code{/etc/dkm/reg\_apps.rc}, which values are asked from other nodes in
+\code{/etc/dkm/def\_req.rc}; both files have the format of 1999, one entry per line.
+
+For the browser, serve the directory \code{web} over HTTP and open it. The page starts
+three nodes, each with a terminal, and shows the load of each node and every request
+that crosses the hub.
+
+\section{Experience report}
+
+\subsection{What was achieved}
+
+The three stages of 1999 are all present (Figure~\ref{fig:stages}). The csd and the ikcd
+are the daemons the report describes, thread for thread, with their protocols. The third
+stage, for which the report had a concept, exists: processes are distributed.
+
+The concept held. Reading Section~6.4 of the 1999 report against the implementation,
+every element is there under its name and does what the text says: the decision in
+\code{execve()}, the shadow task that runs no program and uses no processor, the
+distributed task, system call requests in both directions carried by the ikcd, the file
+that is opened on the origin node and whose descriptor is kept by the shadow task, the
+signal that is passed on, the exit that ends both. What the text could not know is where
+the work would be. Table~\ref{tab:compare} sets the two side by side.
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}p{34mm}p{52mm}p{58mm}@{}}
+\toprule
+ & 1999 & 2026 \\
+\midrule
+Kernel & 2.2.13, \resOldPatchLines{} lines added & \resKernelVersion{}, \resPatchInsertions{} lines \\
+Processes distributed & none; creation answered with a constant & yes \\
+Hook in \code{execve()} & a call in \code{do\_execve()} & a binary format handler \\
+Requests in the kernel & in the task structure, found by scanning all tasks & objects on a list, with ids, reference counted \\
+Sleeping & \code{interruptible\_sleep\_on()} & completion, killable, with time limits \\
+User memory & pointers dereferenced & copied with length checks \\
+Death of the ikcd & tasks wait forever & pending requests fail, programs run locally \\
+Byte order on the wire & of the sending machine & network order \\
+Order of requests & irrelevant & per process, by one queue per worker \\
+Backlog list & entered after execution & entered before; stale requests dropped \\
+Libraries of a program & \code{ldconfig}, \code{ld-linux --list} & ELF headers, read by the csd \\
+Arbiter & load averages & load averages, runnable processes, own recent placements, preference for the local node \\
+Dead nodes & noticed when a request fails & also when hello packets stop \\
+Function tests & none & \resChecksTotal{} checks \\
+Test network & four PCs, a hub & three emulated PCs, a hub in software \\
+\bottomrule
+\end{tabular}
+\caption{1999 and 2026}\label{tab:compare}
+\end{table}
+
+\subsection{Where the work was}
+
+\textbf{Not where expected.} Forwarding a \code{read()} is the example everybody would
+reach for, and it is the smallest part of the code. The hard parts were the ones the
+1999 report passes over in a subordinate clause.
+
+\textbf{Being a process that runs no program.} A task that stays in the kernel for its
+whole life is outside what the kernel expects of a user process. Signals with default
+actions never reach it; work the kernel defers to the return to user mode is never
+done; the exit function may not be called from where the decision is made. Each of
+these had to be designed around (Section~\ref{sec:shadow}).
+
+\textbf{Operations that take long.} A request with a response is a fine model until the
+response may take minutes. Splitting a forwarded operation into two requests, and
+letting the shadow task rather than a thread of the ikcd wait for the terminal, removed
+a whole class of time-outs and blocked workers.
+
+\textbf{Signals that arrive in the middle.} The interplay of a signal at the origin, an
+operation in progress, and a program that may or may not have a handler has exactly one
+arrangement that gives local semantics (Section~\ref{sec:signals}), and it needs a
+request, \code{CANCEL\_REQ}, that no one would list among ``the system calls to
+modify''.
+
+\textbf{Loss.} An early run of the loss test hung. A result that was lost four times
+in a row had been given up, and the distributed task waited for it forever. Requests
+about a running process are now repeated far longer than the creation of a process,
+which may simply fail. The backlog list, designed in 1999 for a system that had one
+kind of request and no use for it yet, turned out to be exactly what stage three needs.
+
+\textbf{The arbiter.} With processes really moving, the weaknesses of deciding by load
+average alone showed as soon as jobs were started in a row (Section~\ref{sec:arbiter}).
+
+\subsection{Defects found in the 1999 sources}
+
+Porting meant reading every line. The 1999 code is a twelve-week prototype that was
+never exercised beyond its demonstration, and it shows where it was not exercised. The
+findings that mattered for the port:
+
+\begin{itemize}
+\item \code{do\_fork()} assigns the new \code{dkm} structure to the parent
+  (\code{current->dkm = dkm}), not to the child. The child keeps the pointer it copied
+  from the parent, so parent and child share one structure and the parent's previous one
+  is lost at every \code{fork()}.
+\item \code{dkm\_execve()} allocates three buffers on every \code{execve()} and never
+  frees them, and stops the system if an allocation fails.
+\item \code{dkmctl()} reads and writes through pointers supplied by the caller without
+  checking them, prints \code{task->pid} before testing whether the task was found, and
+  copies a node name of any length into a buffer of 65 bytes.
+\item The loop that waits for a response calls \code{interruptible\_sleep\_on()} until a
+  flag is cleared. With a signal pending the call returns at once, and the loop spins.
+\item The outgoing process creation request sends the name of the \emph{remote node} in
+  the field for the file name; the file name it fetched from the kernel is overwritten
+  with an empty string just before. Since the receiving side ignored the packet, this
+  went unnoticed.
+\item The backlog list never removes the last request of a thread: the search condition
+  joins host and thread with ``and'' where ``or'' is meant, and the removal uses the
+  number of the new request instead of the one found.
+\item Addresses are copied with the size of a socket address structure (16 bytes) into
+  the address field (4 bytes), in the ikcd, the csd and the csm.
+\item \code{ikcd.c} as archived does not compile: the licence text added in 2000 closes a
+  comment that the following lines still rely on, and a later comment is not closed
+  where it appears to be, which hides a statement.
+\end{itemize}
+
+None of this takes away from the design, which is what was carried over.
+
+\subsection{Limits}\label{sec:limits}
+
+\begin{itemize}
+\item \textbf{Trust.} Nodes do what other nodes ask. A request is not authenticated and
+  nothing is encrypted; anyone who can send a UDP datagram to port 7876 can have a
+  process started or have a shadow task read a file. This was acceptable on four PCs
+  under one desk and is acceptable in an emulator. It is not acceptable anywhere else,
+  and the configuration option says so.
+\item \textbf{Failures.} There is no detection of a failed node. If the remote node
+  stops, the shadow task waits. If the origin node stops, the distributed process is
+  killed at its next forwarded operation; a process that only computes runs on.
+\item \textbf{Incomplete forwarding.} Table~\ref{tab:syscalls} lists what is forwarded.
+  A program that maps a file of the origin node into memory, lists a directory, calls
+  \code{poll()} on its input, uses a socket, or changes its working directory and then
+  opens a relative path, will not behave as at home.
+\item \textbf{Children.} A child of a distributed process shares its parent's files but
+  has no shadow task. It is invisible on the origin node, and when its parent exits the
+  shadow task goes and the child's files stop working.
+\item \textbf{Job control.} Ctrl-Z stops the distributed process, but the shell on the
+  origin node is not told and keeps waiting.
+\item \textbf{Same world everywhere.} The program must exist on the remote node under the
+  same path; the csd checks that, but not that it is the same program.
+\item \textbf{One datagram per request.} Arguments and environment of a distributed
+  program are limited to \resMaxArgs{}\,KiB.
+\item \textbf{Placement is final.} A process is placed when it starts and stays. Moving a
+  running process, the difference between this and MOSIX, was never a goal of DKM.
+\item \textbf{One architecture, one processor.} Tested on i386 uniprocessor kernels only.
+  The code takes locks as if for SMP, but that has not been put to the test.
+\end{itemize}
+
+\subsection{What one would do today}\label{sec:today}
+
+Carried forward faithfully, the design needed \resPatchInsertions{} lines in the
+kernel. A design with the same goal, started today, would try to need none:
+
+\begin{itemize}
+\item The decision at \code{execve()} can be taken in user space by registering an
+  interpreter for the programs in question (\code{binfmt\_misc}), which is then started
+  instead of the program and decides where to run it.
+\item The shadow task can be an ordinary process, the interpreter just mentioned: it
+  keeps the terminal and the files, relays signals, and exits with the remote status.
+\item Remote files can be a file system of the origin node mounted on the remote node,
+  over 9P or a FUSE file system, plus a relay for the three standard descriptors.
+\item System calls that have to be answered elsewhere can be intercepted with seccomp
+  user notification, which is the kii built into the kernel: the kernel suspends a task
+  in a system call, tells a supervisor, and continues with the supervisor's answer.
+\item The remote process would run in a container, which gives it a host name, a process
+  table and a file system view of its own without a line of new code.
+\item And the nodes would authenticate each other.
+\end{itemize}
+
+What such a design gives up is the property that made the 1999 idea attractive in the
+first place: that the process is, to every observer on the origin node, an ordinary
+process with its own pid. What it gains is that it can be deployed. In practice the
+field went a third way and stopped pretending: a job submitted to a cluster scheduler is
+understood to run somewhere else, and its relation to the submitting machine is an
+identifier in a queue.
+
+\subsection{Closing}
+
+The last paragraph of the 1999 report says that only the implementation of the extended
+system calls will make it possible to do distributed kernel multiprocessing with Linux.
+That implementation exists now, on a kernel its author could not have had in mind, and
+it does what the report said it would. Type \code{mandel} on node1; the picture is
+computed on node2 and appears on node1; press Ctrl-C and both tasks are gone.
+
+\begin{thebibliography}{9}
+\bibitem{thesis} M.~Lanz, \emph{DKM, Distributed Kernel Multiprocessing}, Diplomarbeit
+  718/1999, Fachhochschule Solothurn, 17 December 1999. The report this document
+  revises; \code{DKM\_Technischer\_Bericht.pdf} in the same repository.
+\bibitem{beck} M.~Beck, H.~B\"ohme, M.~Dziadzka, U.~Kunitz, R.~Magnus, C.~Schr\"oter,
+  D.~Verworner, \emph{Linux-Kernelprogrammierung: Algorithmen und Strukturen der Version
+  2.2}, Addison-Wesley, 1999. Reference [1] of the 1999 report.
+\bibitem{stevens1} W.~R.~Stevens, \emph{UNIX Network Programming, Volume 1: Networking
+  APIs: Sockets and XTI}, Prentice Hall, 1998.
+\bibitem{stevens2} W.~R.~Stevens, \emph{UNIX Network Programming, Volume 2: Interprocess
+  Communications}, Prentice Hall, 1999.
+\bibitem{mosix} A.~Barak, O.~La'adan, \emph{The MOSIX multicomputer operating system for
+  high performance cluster computing}, Future Generation Computer Systems 13(4--5), 1998.
+\bibitem{condor} M.~Litzkow, M.~Livny, M.~Mutka, \emph{Condor -- a hunter of idle
+  workstations}, Proc.\ 8th Int.\ Conf.\ on Distributed Computing Systems, 1988.
+\bibitem{sprite} F.~Douglis, J.~Ousterhout, \emph{Transparent process migration: design
+  alternatives and the Sprite implementation}, Software: Practice and Experience 21(8),
+  1991.
+\bibitem{kernel} The Linux kernel source and its documentation,
+  \url{https://www.kernel.org/}; in particular \code{fs/exec.c}, \code{kernel/signal.c}
+  and \code{Documentation/userspace-api/seccomp\_filter.rst}.
+\bibitem{v86} F.~Hemmer et al., \emph{v86: x86 PC emulator and x86-to-wasm JIT, running in
+  the browser}, \url{https://github.com/copy/v86}.
+\end{thebibliography}

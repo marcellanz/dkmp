@@ -1,0 +1,10 @@
+# LaTeX by-products (the PDF is kept)
+thesis/*.aux
+thesis/*.log
+thesis/*.toc
+thesis/*.lof
+thesis/*.lot
+thesis/*.out
+thesis/*.fls
+thesis/*.fdb_latexmk
+__pycache__/

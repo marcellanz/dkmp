@@ -1,0 +1,167 @@
+# DKM on Linux 7.4
+
+A port of the 1999 diploma thesis *DKM, Distributed Kernel Multiprocessing* (in the parent
+directory: `DKM_Technischer_Bericht.pdf`, sources under `src/`) to a current Linux kernel,
+including the third stage that the thesis describes but did not build: processes started on
+one node really run on another.
+
+- `thesis/dkm-2026.pdf` — the thesis, rewritten for this implementation.
+- `kernel/linux-7.4_dkm.patch` — the kernel change (against commit `36727e33d`, 7.4-rc6).
+- `web/` — the browser demo: three nodes in one page.
+
+Nothing under `../src` or the original report was changed.
+
+## What it does
+
+```
+node1 # mandel                         node2
+  execve("/bin/mandel")
+    kernel asks ikcd, ikcd asks csd:   "node2 is the best node"
+    kernel -> ikcd -> network -------> ikcd forks, child becomes a
+  the task turns into a                "distributed task" and execs mandel
+  shadow task: no program,
+  no CPU, but it keeps the pid,   <--- write(1, ...) on a "remote file"
+  the terminal and the files           is sent to the shadow task,
+  and writes to the terminal           which does it
+  ^C -> SIGINT to the shadow ------->  kill(SIGINT)
+  exits with the same status   <-----  exit status
+```
+
+Three programs in the guest are registered for distribution (`/etc/dkm/reg_apps.rc`):
+`whereami`, `mandel`, `dcat`. Everything else runs where it is started.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `kernel/` | the patch, copies of the three new kernel files, `dkm_tiny.config` |
+| `include/` | `cs.h`, `ikc.h`, `dkmctl.h`, a copy of the kernel's `linux/dkm.h` |
+| `csd/` | capability and system information daemon (database, protocol, collector, arbiter) |
+| `ikcd/` | inter kernel communication daemon |
+| `csm/` | command line client for the csd database |
+| `demo/` | `whereami`, `mandel`, `dcat`, `burn`, `dkmtest` |
+| `rootfs/` | `init` and the lists the initramfs is built from |
+| `scripts/` | `setup.sh`, `build.sh`, `vhub.py`, `cluster.py`, `test.py`, `web-check.sh`, `export-patch.sh`, `results2tex.py` |
+| `web/` | browser demo, vendored emulator, `images/` (bzImage + initramfs) |
+| `thesis/` | LaTeX source, PDF, and in `data/` the test results it was built from |
+
+## Tasks
+
+Everything below is also a task ([taskfile.dev](https://taskfile.dev), `Taskfile.yml`):
+
+```sh
+task --list
+task setup build     # first time
+task up              # three nodes under QEMU
+task demo            # start a cluster and show one program being distributed
+task run -- 1 "whereami"
+task console -- 1
+task test            # function tests
+task web             # serve the browser demo on port 8080
+task web:test        # the cluster in the browser emulator, under Node.js
+task web:check       # the page itself in headless Chromium
+task thesis          # typeset thesis/dkm-2026.pdf from the last test run
+```
+
+## Build
+
+Written for the sbx sandbox this was developed in (Debian 13, arm64, no KVM); any Linux
+machine with an i686 cross compiler will do.
+
+```sh
+scripts/setup.sh        # tools, musl + busybox for the guest, kernel clone with the patch
+scripts/build.sh        # kernel, daemons, initramfs; copies both images to web/images/
+```
+
+The kernel is `tinyconfig` plus `kernel/dkm_tiny.config`: a uniprocessor Pentium-class i386
+kernel with a serial console, an initramfs, `/proc`, IPv4/UDP with multicast and an NE2000
+PCI network card. The same two files, `bzImage` and `initramfs.cpio.gz`, are used by QEMU
+and by the browser.
+
+The kernel tree is a clone on the local disk on purpose. A checkout on a Mac may have CRLF
+line endings and sits on a case-insensitive file system; the kernel builds with neither.
+
+## Run under QEMU
+
+```sh
+scripts/cluster.py up -n 3            # hub + three nodes in the background
+scripts/cluster.py run 1 "whereami"   # one command on node1
+scripts/cluster.py console 1          # interactive console, Ctrl-] to leave
+scripts/cluster.py hub "drop 20 7876" # lose 20 % of the ikcd datagrams
+scripts/cluster.py down
+scripts/test.py                       # the function tests (about 5 minutes)
+```
+
+`test.py` runs 40 checks in seven groups: discovery, capabilities, the kernel-ikcd
+interface, distribution by load, transparency (files, pipes, terminal, signals, exit
+status), 20 % packet loss, and throughput. The thesis lists them with their results.
+
+Each node is one `qemu-system-i386` process (TCG, no KVM needed) with `dkm.node=N` on the
+kernel command line; node N is `nodeN`, 10.0.0.N. `vhub.py` is the Ethernet hub between them.
+
+From the Claude Code prompt in the sandbox, prefix a command with `!`:
+
+```
+! dkmp/v2/scripts/cluster.py up -n 3
+! dkmp/v2/scripts/cluster.py run 1 "csm node1 set .config.force_node node2; whereami"
+```
+
+Things to try on a console:
+
+```sh
+cat /proc/dkm                 # ikcd, counters, shadow tasks
+whereami                      # where does it run?
+burn 30 & sleep 6; whereami   # a loaded node sends it away
+mandel -r 50                  # then Ctrl-C
+echo hello | dcat             # stdin and stdout cross the network
+csm node1 tree .alive         # what node1 knows about the others
+csm node1 set .config.force_node node2   # pin placement (del to undo)
+```
+
+## Browser demo
+
+`web/` is a static site. It has to be served over HTTP:
+
+```sh
+python3 -m http.server 8080 --bind 0.0.0.0 -d web
+```
+
+- On the Mac: run that in `dkmp/v2` and open <http://localhost:8080>. The files are on the
+  host, no sandbox needed.
+- From the sandbox: run it there, then on the host
+  `sbx port publish claude-dkmp 8080:8080` and open <http://localhost:8080>.
+
+The page boots three nodes in the [v86](https://github.com/copy/v86) emulator, connects
+their network cards through `dkm-hub.js` and decodes the DKM packets that pass
+(`web/screenshot.png` shows it after `mandel` was started on node1 and ran on node2).
+
+Two checks exist for it: `node web/test/v86-cluster.cjs` runs the same emulator, images
+and hub without a browser, and `web/test/browser-check.cjs` drives the page in headless
+Chromium.
+
+The nodes put their network card into promiscuous mode at boot. Under QEMU that changes
+nothing; v86's NE2000 does not deliver multicast frames otherwise, and the nodes would
+not hear each other's hello packets.
+
+## Limits
+
+This is a thesis prototype brought forward, not a product.
+
+- The protocol between nodes is plain UDP without authentication. A node does what any
+  other node asks. Use it on an isolated network only.
+- Forwarded to the origin node: `open`, `read`, `write`, `close`, `lseek`, terminal
+  `ioctl`s, signals, exit status; uid/gid and the host name are carried over. Not forwarded:
+  `mmap` of origin files, directory listings, `poll` on remote files, sockets, System V IPC,
+  `chdir`, `stat` by path. `getpid()` returns the pid on the remote node.
+- A child forked by a distributed process runs on the remote node and shares its parent's
+  files, but has no shadow task of its own.
+- Ctrl-Z stops the remote process, but the shell on the origin node is not told.
+- There is no failure detection. If the remote node dies, the shadow task waits forever;
+  if the origin node dies, the remote process is killed at its next forwarded operation.
+- The binary has to exist on the remote node under the same path (the csd checks this).
+
+## Third-party files
+
+`web/vendor/v86` (BSD-2-Clause), `web/vendor/bios` (SeaBIOS, LGPLv3), `web/vendor/xterm`
+(MIT) and the busybox binary inside the initramfs (GPLv2) are unmodified upstream builds;
+`setup.sh` shows where each comes from.

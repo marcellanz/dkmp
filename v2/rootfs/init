@@ -1,0 +1,44 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# DKM node init. The node number comes from the kernel command line
+# (dkm.node=N): hostname nodeN, address 10.0.0.N.
+
+export PATH=/bin
+mount -t proc proc /proc
+
+N=$(sed -n 's/.*dkm\.node=\([0-9][0-9]*\).*/\1/p' /proc/cmdline)
+N=${N:-1}
+hostname "node$N"
+
+ifconfig lo 127.0.0.1 up
+ifconfig eth0 "10.0.0.$N" netmask 255.255.255.0 up
+# The NE2000 of the v86 emulator passes multicast frames only in promiscuous
+# mode. On a hub every frame arrives anyway, so this costs nothing.
+ifconfig eth0 promisc
+# csd hello packets go to 224.0.1.178; the thesis asks for a multicast route.
+route add -net 224.0.0.0 netmask 240.0.0.0 dev eth0
+
+i=1
+: > /etc/hosts
+echo "127.0.0.1 localhost" >> /etc/hosts
+while [ $i -le 9 ]; do
+	echo "10.0.0.$i node$i" >> /etc/hosts
+	i=$((i + 1))
+done
+
+if ! grep -q dkm.nodaemons /proc/cmdline; then
+	if [ -x /bin/csd ]; then
+		(cd /etc/dkm && csd >/var/log/csd.log 2>&1 &)
+	fi
+	if [ -x /bin/ikcd ]; then
+		sleep 1
+		V=
+		grep -q dkm.debug /proc/cmdline && V=-v
+		ikcd $V >/var/log/ikcd.log 2>&1 &
+	fi
+fi
+
+echo "DKM node$N (10.0.0.$N) ready"
+while :; do
+	setsid cttyhack sh
+done

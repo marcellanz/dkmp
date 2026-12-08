@@ -1,0 +1,272 @@
+% Sections 1-5: definitions, summary, base system, introduction, stages
+
+\section{Definition of terms}
+
+\begin{description}[style=nextline,leftmargin=2.2cm]
+\item[DKM] Distributed Kernel Multiprocessing: a technique for distributing the processes
+  of one computer to other computers on a network.
+\item[DKM node] A computer running Linux with DKM support.
+\item[Origin node] The node on which a process was started. In 1999 also
+  \emph{Heimatknoten}.
+\item[Remote node] The node on which a distributed process actually runs.
+\item[Shadow task] The task that stays on the origin node in place of a distributed
+  process. It runs no program; it keeps the pid, the parent, the terminal and the open
+  files, and acts for the process on the origin node.
+\item[Distributed task] The task on the remote node that executes the program.
+\item[Remote file] The file object a distributed task holds for a file that is open in its
+  shadow task. Reading and writing it become requests to the shadow task.
+\item[csd] Capability and system information daemon. Collects, stores and exchanges
+  information about the nodes and decides where a program should run.
+\item[csdb] The hierarchical key/value database inside the csd.
+\item[csm] Capability and system information modifier, a command line client of the csd.
+\item[ikcd] Inter kernel communication daemon. Carries requests between the kernels of
+  the nodes.
+\item[kii] Kernel-ikcd interface: the system call \code{dkmctl()} and the signal
+  \code{SIGUSR2}.
+\item[Arbiter] The part of the csd that picks the node for a program (distribution
+  arbiter).
+\item[SMP, UP] Symmetric multiprocessing; a uniprocessor kernel.
+\item[TCG] QEMU's instruction translator, used when hardware virtualisation is not
+  available.
+\item[v86] An x86 PC emulator written in Rust and JavaScript that runs in a web browser.
+\end{description}
+
+\section{Summary}
+
+Symmetric multiprocessing uses several processors in one machine for one workload. In
+1999 that meant expensive hardware that did not scale; the alternative, libraries for
+using the machines of a LAN, required every application to be written for them. DKM was
+proposed as a third way: let the kernel distribute ordinary, unmodified processes over a
+group of machines, chosen by load and by what each machine is able to run.
+
+The thesis split the work into three stages:
+
+\begin{enumerate}
+\item A service that collects load and capability information about the nodes and an
+  arbiter that decides where a process goes.
+\item A communication service through which the kernels of the nodes exchange requests.
+\item Changes to the system call layer of Linux so that a process can run on another node
+  without noticing.
+\end{enumerate}
+
+Stage one and first steps of stage two were the success criterion; stage three was a
+stretch goal. In December 1999 stages one and two existed as the daemons \code{csd} and
+\code{ikcd} and a kernel interface for Linux 2.2.13. Stage three was a concept. The report
+closes with the sentence that no process can be distributed yet.
+
+This revision carries the work to its end on a current kernel:
+
+\begin{itemize}
+\item \code{csd}, \code{ikcd}, \code{csm} and the kernel interface are ported to Linux
+  \resKernelVersion{} with their architecture, names, ports and packet layouts intact.
+\item Stage three is implemented. A program started on one node runs on another. The
+  origin node keeps a shadow task; terminal and file I/O, signals and the exit status
+  travel between the two.
+\item The kernel change is \resPatchFiles{} files, \resPatchInsertions{} added lines, all
+  behind one configuration option. The kernel it is tested on is built from
+  \code{tinyconfig} and is \resBzImage{} in size.
+\item The chapter on function tests, empty in 1999, now defines \resChecksTotal{} checks
+  in seven groups. \resChecksPassed{} of them pass on a three-node cluster.
+\item The same kernel image runs under QEMU and inside a web page, where three nodes and
+  the network between them can be watched.
+\end{itemize}
+
+It is still a prototype. Section~\ref{sec:limits} lists what it does not do; the most
+important point is that nodes trust each other completely.
+
+\section{Definition of the base system}
+
+\subsection{Software}
+
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+ & 1999 & 2026 \\
+\midrule
+Kernel & Linux 2.2.13 & Linux \resKernelVersion{} (commit \code{36727e33d}) \\
+Distribution & SuSE Linux 6.2 & none: one static initramfs, \resInitramfs{} \\
+C library & glibc 2.1, LinuxThreads & musl 1.2.5 (static), its own threads \\
+Compiler & egcs 2.91.66 & GCC 14.2, cross from arm64 to i686 \\
+Shell and tools & the distribution's & BusyBox 1.35 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The kernel configuration is \code{tinyconfig} plus a fragment of
+\resConfigLines{} lines (\code{kernel/dkm\_tiny.config}): a uniprocessor kernel for
+Pentium-class processors with a serial console, an initramfs, \code{/proc}, System~V IPC,
+UTS namespaces, IPv4 with UDP and multicast, PCI and one network driver. There is no
+block layer, no file system on disk, no modules, no ACPI, no SMP and no IPv6.
+
+\subsection{Hardware}
+
+In 1999 the test network consisted of four PCs, from a 486DX2/66 with 16\,MB to a dual
+Pentium~II/400 with 256\,MB, connected by 10\,Mbit Ethernet through an 8-port hub. Two of
+them had NE2000-compatible network cards.
+
+The 2026 nodes are emulated PCs:
+
+\begin{itemize}
+\item \textbf{QEMU.} One \code{qemu-system-i386} process per node, machine type
+  \code{pc} (i440FX), \resNodeMem{}\,MB of memory, a serial port and an NE2000 PCI network
+  card. The development machine offers no hardware virtualisation, so QEMU translates the
+  guest code (TCG). Each node occupies one core of the host.
+\item \textbf{v86.} The same PC emulated in a web page, three of them side by side. They
+  share the single thread of the page. Its NE2000 passes multicast frames only in
+  promiscuous mode, so the nodes switch their card to that mode when they start; on a hub
+  every frame arrives at every port anyway.
+\item \textbf{Network.} A hub again, now a program. For QEMU it is
+  \code{scripts/vhub.py}, in the browser \code{web/dkm-hub.js}. Both repeat every Ethernet frame to all other
+  ports. Both can lose a chosen share of the frames, and the one in the browser decodes
+  the DKM packets that pass.
+\end{itemize}
+
+The NE2000 was chosen for two reasons that happen to coincide: v86 emulates it natively,
+and it is the card two of the 1999 machines had. The 486 could not take part today:
+current kernels require a time stamp counter and the \code{CMPXCHG8B} instruction, which
+arrived with the Pentium.
+
+\section{Introduction}
+
+\subsection{The idea}
+
+A process talks to the rest of the world only through system calls. If the kernel on
+another machine answers those calls the way the kernel on the home machine would, the
+process cannot tell where it is running. That observation is the whole of DKM. The user
+starts a program as always; the kernel decides, while the program is being started,
+whether another node should run it; and from then on the two kernels cooperate to keep
+up the appearance.
+
+Four things are needed, and they are the requirements of the 1999 report unchanged:
+
+\begin{enumerate}
+\item Information about the nodes must be collected and be available on every node.
+\item The operating system must be able to decide, before a program runs, which node is to
+  run it.
+\item A process must be able to run on another node.
+\item When the process uses a resource of the node it came from, the access must be
+  redirected there transparently.
+\end{enumerate}
+
+\subsection{What changed in twenty-seven years}
+
+\textbf{The motivation aged.} In 1999 a second processor was a luxury and DKM was a way
+to get one from the machine next door. Today the phone that displays this page has more
+cores than the whole 1999 test network. Parallelism inside one machine is the normal
+case, and the problem DKM addressed, using idle machines without rewriting programs, is
+solved at another level: programs are packaged as containers and placed on machines by a
+cluster scheduler such as Kubernetes, which decides from declared resource needs before
+the program starts. That is the same division of labour as csd and arbiter here, one
+layer up, and it won because it does not need the kernels to cooperate.
+
+\textbf{The idea was in good company.} DKM placed processes at \code{execve()} time and
+kept a representative on the home node. MOSIX and its free successor openMosix did the
+same with a ``deputy'' and went further by migrating running processes; Condor's
+``shadow'' process served the system calls of a job running elsewhere; Sprite had done
+home-node forwarding in the 1980s; Plan~9's \code{cpu} command exports the local name
+space to a compute server. Single-system-image clusters for Linux (openMosix, OpenSSI,
+Kerrighed) were maintained through the 2000s and then faded as multi-core machines and,
+later, containers took over their use cases. Research continues where machines are not
+alike, for example Popcorn Linux, which moves threads between kernels of different
+architectures.
+
+\textbf{The kernel changed under the design.} Almost every interface the 1999 patch
+touched has been replaced since:
+
+\begin{itemize}
+\item System calls are declared with macros and listed in tables from which the entry
+  code is generated; in 2.2 the table was a list of \code{.long} lines in assembly.
+\item User memory is no longer reachable by dereferencing a pointer in the kernel, and the
+  trick of letting a kernel buffer pose as user memory (\code{set\_fs}) is gone. Section
+  \ref{sec:shadow} shows what that means for a task that has to perform a \code{read()}
+  on behalf of another machine.
+\item \code{interruptible\_sleep\_on()}, on which the 1999 request mechanism slept, was
+  removed because it cannot be used without losing wake-ups.
+\item The big kernel lock is gone and kernels are preemptible and usually SMP. Code that
+  was correct in 2.2 because only one task ran in the kernel at a time needs explicit
+  locking and reference counts now.
+\item \code{execve()} has a point of no return, credential and address space locks, and a
+  list of binary format handlers. DKM now hooks in as such a handler.
+\item A task is referred to by a counted \code{struct pid}, not by a number that may be
+  reused.
+\item LinuxThreads, whose use of \code{SIGUSR1} is the reason the kernel signals the ikcd
+  with \code{SIGUSR2}, was replaced long ago. The signal stayed.
+\end{itemize}
+
+\textbf{Mechanisms exist that did not.} Were the system designed today, several parts
+would not need new kernel code: a supervisor can answer the system calls of another
+process through seccomp user notification; the files of one machine can be offered to
+another over 9P or virtiofs; a running process can be frozen and restored elsewhere with
+CRIU. This revision does not use them. Its purpose is to show the 1999 design working,
+and Section~\ref{sec:today} returns to what a new design would look like.
+
+\subsection{DKM}
+
+What DKM offers, then and now, is small and specific: an unmodified program, started in
+the ordinary way on one node, runs on the node the arbiter considers best, and nobody on
+the origin node can tell from the outside. \code{ps} shows the process, its parent waits
+for it, Ctrl-C interrupts it, its output appears on the terminal it was started from, and
+it reads and writes the files of the node it was started on.
+
+\section{Coarse concept of the implementation stages}
+
+The three stages are those of 1999. Figure~\ref{fig:stages} shows them as they stand.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[node distance=4mm]
+  \node[box, minimum width=34mm, minimum height=14mm] (csd) {\textbf{1}\quad csd\\[-1pt]\scriptsize 1999, ported};
+  \node[box, minimum width=34mm, minimum height=14mm, right=of csd] (ikcd) {\textbf{2}\quad ikcd\\[-1pt]\scriptsize 1999, ported and extended};
+  \node[box, minimum width=44mm, minimum height=14mm, right=of ikcd, fill=fillA, draw=nodeA] (sys)
+    {\textbf{3}\quad shadow and\\ distributed tasks\\[-1pt]\scriptsize concept in 1999, built in 2026};
+  \node[kernel, below=3mm of ikcd, minimum width=120mm] (k) {Linux kernel};
+\end{tikzpicture}
+\caption{The DKM components and their state}\label{fig:stages}
+\end{figure}
+
+\subsection{First stage: exchanging system information between the nodes}
+
+Before anything can be distributed, the nodes have to know about each other. Four
+building blocks provide that.
+
+\textbf{csdb}, the database. It holds strings under hierarchical keys, lives in the memory
+of the daemon and is not persistent.
+
+\textbf{csp}, the protocol. Requests to a database and their responses travel in UDP
+datagrams; announcements go to a multicast group.
+
+\textbf{csd}, the daemon. It announces its node, answers requests to its database,
+collects information about its own node, asks the other nodes for theirs, determines what
+a program needs in order to run, and decides where a program should run.
+
+\textbf{csm}, the tool. It queries and changes the database of any node from the command
+line.
+
+There is no master. Every node collects what it wants to know by itself, so the failure
+of one node takes away only that node.
+
+\subsection{Second stage: exchanging information between the kernels}
+
+A kernel that wants another kernel to do something needs a way to ask. The kernel does not
+open network connections for this; a daemon does it on its behalf.
+
+\textbf{ikcd}, the inter kernel communication daemon, takes requests from the local kernel,
+sends them to the ikcd of another node, waits for the response and hands it back. In the
+other direction it receives requests from other nodes, has the local kernel carry them
+out and returns the result.
+
+\textbf{The interface to the csd.} The kernel asks which node should run a program. The
+question goes to the ikcd, and from there over a message queue to the arbiter in the csd.
+
+\textbf{kii}, the interface between kernel and ikcd. It is unusual in that the kernel
+starts the conversation and a process does the work, the reverse of a system call.
+
+\subsection{Third stage: system calls of distributed processes}
+
+Only this stage gives DKM its function. A process is made unaware of its relocation by
+intercepting what it does with the outside world and sending it home where necessary. On
+the origin node a \emph{shadow task} stands in for the process; through it the two kernels
+address each other.
+
+In 1999 this stage was described in six pages. Sections~\ref{sec:stage3} and
+\ref{sec:kernel} describe how it was built.

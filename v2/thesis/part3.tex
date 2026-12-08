@@ -1,0 +1,475 @@
+% Sections 7-8: kernel extensions, implementation overview
+
+\section{Definition of the kernel extensions}\label{sec:kernel}
+
+\subsection{Modified files of the kernel}
+
+The 1999 patch touched four files and added two. The kernel has changed shape since, and
+the list is longer now, but the pattern is the same: one new source file that holds DKM,
+and a few lines in existing files that call into it (Table~\ref{tab:files}). Everything
+is inside \code{\#ifdef CONFIG\_DKM} or compiles to nothing without it.
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{62mm}p{88mm}@{}}
+\toprule
+File & Change \\
+\midrule
+\code{kernel/dkm.c} (new) & DKM itself: requests, the kii, the exec hook, shadow and distributed tasks, remote files, \code{/proc}. \resDkmLines{} lines. \\
+\code{include/uapi/linux/dkm.h} (new) & Commands, request types and structures of \code{dkmctl()}. \\
+\code{include/linux/dkm.h} (new) & The hooks, as inline functions that test one pointer. \\
+\code{arch/x86/entry/syscalls/}\newline\code{syscall\_32.tbl} & System call \resSyscallNr{}, \code{dkmctl}. Also entered in the 64-bit and the generic table. \\
+\code{include/linux/syscalls.h}, \code{kernel/sys\_ni.c} & Declaration; stub for kernels without DKM. \\
+\code{include/linux/sched.h} & One pointer in \code{task\_struct}. \\
+\code{kernel/fork.c} & A child of a distributed task shares its parent's link to the origin node. \\
+\code{kernel/exit.c} & Report the exit of a distributed task; clean up after a shadow task; notice the death of the ikcd. \\
+\code{fs/exec.c} & After a successful \code{execve()}: if the task has become a shadow task, stay in the kernel. \\
+\code{fs/open.c} & A distributed task opens its files on the origin node. \\
+\code{fs/proc/base.c} & \code{/proc/<pid>/dkm}. \\
+\code{init/Kconfig}, \code{kernel/Makefile} & The option \code{CONFIG\_DKM}. \\
+\bottomrule
+\end{tabular}
+\caption{The kernel change: \resPatchFiles{} files, \resPatchInsertions{} lines added,
+\resPatchDeletions{} removed}\label{tab:files}
+\end{table}
+
+Two hooks of 1999 are gone. The decision at \code{execve()} no longer needs a line in
+\code{do\_execve()}, because DKM registers as a binary format (Section~\ref{sec:exechook}).
+And \code{/proc/<pid>/stat} is no longer extended by a field, which would break every
+program that parses it; the information has a file of its own.
+
+\subsection{A new system call: \code{dkmctl()}}
+
+The signature is that of 1999:
+
+\begin{lstlisting}[style=c]
+int dkmctl(int cmd, pid_t pid, int req, struct dkm_req_argv *rq_argv);
+\end{lstlisting}
+
+The first argument selects the function. Process id and request type follow because
+nearly every call is about one process and one request. The last argument is a structure
+of six untyped slots. In 1999 they were \code{void} pointers; they are 64 bits wide now so
+that the layout does not depend on the word size of the caller. A slot holds a pointer to
+a buffer the caller provides, or a small number.
+
+Table~\ref{tab:commands} lists the commands. Those of 1999 keep their numbers.
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}llp{80mm}@{}}
+\toprule
+Command & Caller & Function \\
+\midrule
+\code{DKM\_IKCD\_REG} (2) & ikcd & Register as the ikcd of this node. \\
+\code{DKM\_IKCD\_UNREG} (3) & ikcd & Unregister. \\
+\code{DKM\_GET\_REQ} (10) & ikcd & Find a pending request; return pid, type and id. \\
+\code{DKM\_GET\_ARGS} (11) & ikcd & Copy the arguments of that request into the caller's buffers. \\
+\code{DKM\_PUT\_RESP} (12) & ikcd & Deliver the response and wake the waiting task. \\
+\code{DKM\_DO\_REQ} (13) & kernel & Internal: signal the ikcd and sleep. Not callable from user space. \\
+\midrule
+\code{DKM\_SET\_DISTRIBUTED} (20) & ikcd's child & Become a distributed task of a given shadow task. \\
+\code{DKM\_RSYSCALL} (21) & ikcd & Hand an operation to a shadow task. \\
+\code{DKM\_REMOTE\_EXIT} (22) & ikcd & Tell a shadow task that its distributed task has exited. \\
+\code{DKM\_CANCEL} (23) & ikcd & Make a shadow task abandon an operation. \\
+\code{DKM\_GET\_INFO} (24) & anyone & Role and nodes of a task. \\
+\bottomrule
+\end{tabular}
+\caption{Commands of \code{dkmctl()}. Above the line: the kii of 1999. Below: added for stage three}\label{tab:commands}
+\end{table}
+
+All commands except \code{DKM\_GET\_INFO} require the capability \code{CAP\_SYS\_ADMIN}.
+The commands of the kii are accepted only from the registered ikcd. The kernel copies the
+argument structure in and reaches every buffer through the user access functions with a
+length check; the 1999 code dereferenced the user's pointers directly.
+
+\subsection{Extension of the task structure}
+
+In 1999 every task carried a \code{dkm\_struct}, allocated at \code{fork()}. Now a task
+carries one pointer, which is \code{NULL} for every task that is neither a shadow nor a
+distributed task, so an ordinary process pays one pointer and one test in the four
+hooks.
+
+\begin{lstlisting}[style=c]
+struct dkm_task {
+    refcount_t ref;
+    u32   role;                    /* shadow or distributed */
+    pid_t o_pid;                   /* pid on the origin node */
+    pid_t r_pid;                   /* pid on the remote node */
+    char  o_node[DKM_NODE_LEN];    /* name of the origin node */
+    char  r_node[DKM_NODE_LEN];    /* name of the remote node */
+    char  file_name[DKM_PATH_LEN]; /* path of the program */
+
+    /* shadow task */
+    struct list_head  shadows;     /* all shadow tasks of this node */
+    wait_queue_head_t wq;
+    struct list_head  inbox;       /* operations to carry out */
+    bool  in_op, cancel, exit_pending;
+    int   exit_status;
+    unsigned long scratch;         /* user mapping for forwarded I/O */
+    ...
+    /* distributed task */
+    struct dkm_link *link;         /* shared with children and remote files */
+};
+\end{lstlisting}
+
+The fields of 1999 are recognisable: role (then a flag \code{distributed}), the two pids,
+the two node names, the file name. The request that was embedded in the task then, one
+per task, is an object of its own now.
+
+\subsection{Interface between kernel and ikcd (kii)}
+
+A system call is communication that a process starts and the kernel answers. Between the
+kernel and the ikcd it is the other way round: the kernel has a task for a process. The
+kii builds that from two things a kernel can do to a process, send it a signal and
+answer its system calls (Figure~\ref{fig:kii}).
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[node distance=3mm, font=\small]
+  \node[font=\small\bfseries] (t1) at (0,0) {task (in the kernel)};
+  \node[font=\small\bfseries] (t2) at (5.2,0) {kernel};
+  \node[font=\small\bfseries] (t3) at (10.4,0) {ikcd};
+  \foreach \x in {0,5.2,10.4} \draw[rule, thick] (\x,-0.3) -- (\x,-7.9);
+  \draw[msg] (0,-0.8) -- node[above,lbl]{1\quad queue request, \code{DKM\_DO\_REQ}} (5.2,-0.8);
+  \draw[msg] (5.2,-1.5) -- node[above,lbl]{2\quad \code{SIGUSR2}} (10.4,-1.5);
+  \node[lbl, text=ink, anchor=east] at (-0.15,-3.6) {3\quad sleeps};
+  \draw[line width=3pt, rule] (0,-1.1) -- (0,-6.6);
+  \draw[msg] (10.4,-2.4) -- node[above,lbl]{4\quad \code{DKM\_GET\_REQ}: pid, type, id} (5.2,-2.4);
+  \draw[msg] (10.4,-3.3) -- node[above,lbl]{5\quad \code{DKM\_GET\_ARGS}: arguments} (5.2,-3.3);
+  \node[lbl, text=ink, anchor=west] at (10.55,-4.3) {6\quad ask csd, or\\\quad\ \ another node};
+  \draw[msg] (10.4,-5.4) -- node[above,lbl]{7\quad \code{DKM\_PUT\_RESP}: result} (5.2,-5.4);
+  \draw[msg] (5.2,-6.3) -- node[above,lbl]{8\quad wake up} (0,-6.3);
+  \node[lbl, text=ink, anchor=east] at (-0.15,-7.2) {9\quad continues};
+  \draw[msg, densely dashed] (10.4,-7.2) -- node[above,lbl]{10\quad \code{DKM\_GET\_REQ} again: more?} (5.2,-7.2);
+\end{tikzpicture}
+\caption{A request over the kii}\label{fig:kii}
+\end{figure}
+
+\begin{enumerate}
+\item A task in the kernel needs something from outside. It builds a request: a type, a
+  block of fixed arguments, optionally a block of data.
+\item The kernel puts the request on its list and sends \code{SIGUSR2} to the ikcd.
+\item The task sleeps. It can be killed while it sleeps, and for the requests of
+  \code{execve()} the sleep has a time limit.
+\item The ikcd asks for a pending request and learns the pid of the task, the type of the
+  request, its id and the size of its data.
+\item It provides buffers and fetches the arguments.
+\item It does what the request asks.
+\item It delivers the response.
+\item The kernel copies the response into the request and wakes the task.
+\item The task evaluates the response and carries on.
+\item The ikcd asks again, because one signal may stand for several requests.
+\end{enumerate}
+
+Three things differ from 1999.
+
+\textbf{Requests are objects.} They live on a list of their own with a reference count,
+instead of in the task structure, and \code{DKM\_GET\_REQ} takes the oldest from that list
+instead of scanning all tasks of the system. A request has an id. The ikcd passes it back
+with the arguments and the response, so that a response can never be delivered to a
+different request that happens to come from a task with the same pid.
+
+\textbf{Not every request has a waiting task.} A shadow task that passes a signal on, or
+a task that reports its own exit, cannot wait for an answer. Such requests are
+\emph{asynchronous}: they are complete once the ikcd has fetched their arguments.
+
+\textbf{The ikcd may disappear.} When the registered ikcd exits, for whatever reason, the
+kernel notices in its exit path, unregisters it and fails every pending request. Tasks
+that were waiting in \code{execve()} continue and run their program locally.
+
+\subsubsection{States of a request}
+
+The states are those of 1999 (Figure~\ref{fig:states}). A request the task has taken
+back, because it was killed or its time ran out, is simply gone; a later
+\code{DKM\_GET\_ARGS} or \code{DKM\_PUT\_RESP} for it fails with \code{ESRCH}.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[node distance=9mm, st/.style={box, rounded corners=8pt, font=\scriptsize\ttfamily}]
+  \node[st] (a) {IN\_DO\_REQ};
+  \node[st, right=of a] (b) {IN\_GET\_REQ};
+  \node[st, right=of b] (c) {IN\_GET\_ARGS};
+  \node[st, right=of c] (d) {IN\_PUT\_RESP};
+  \node[st, right=of d] (e) {FINISHED};
+  \draw[msg] (a) -- node[lbl,above]{GET\_REQ} (b);
+  \draw[msg] (b) -- node[lbl,above]{GET\_ARGS} (c);
+  \draw[msg] (c) -- node[lbl,above]{PUT\_RESP} (d);
+  \draw[msg] (d) -- (e);
+  \draw[msg] (c.south) to[bend right=18] node[lbl,below]{asynchronous request} (e.south);
+\end{tikzpicture}
+\caption{States of a request}\label{fig:states}
+\end{figure}
+
+\subsection{The hook in \code{execve()}}\label{sec:exechook}
+
+In 1999 \code{do\_execve()} called \code{dkm\_execve()} just before it went through the
+list of binary formats to find one that could load the file. That list is the hook now.
+DKM registers a binary format handler at the head of the list, so the kernel offers it
+every program before the ELF loader or the script loader see it. A handler that returns
+``not my format'' makes the kernel try the next one. DKM returns that whenever a program
+is to run locally, which makes the fallback free: whatever goes wrong before the decision
+is final, the program is loaded as if DKM were not there.
+
+The handler declines at once, without asking anyone, if no ikcd is registered, for the
+first process of the system, for programs the kernel starts itself, for the ikcd, for a
+task that is being traced, for the interpreter of a script (the script itself was
+offered before), and for a task that is already distributed. Otherwise
+(Figure~\ref{fig:exec}):
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[font=\small, y=0.92cm]
+  \node[font=\small\bfseries, text=nodeA] at (0,0) {origin: task};
+  \node[font=\small\bfseries, text=nodeA] at (2.9,0) {ikcd, csd};
+  \node[font=\small\bfseries, text=nodeB] at (6.9,0) {remote: ikcd};
+  \node[font=\small\bfseries, text=nodeB] at (9.6,0) {child};
+  \foreach \x in {0,2.9,6.9,9.6} \draw[rule, thick] (\x,-0.35) -- (\x,-9.6);
+  \draw[msg] (0,-0.9) -- node[above,lbl]{\code{MAP\_REQ} \emph{/bin/mandel}} (2.9,-0.9);
+  \draw[msg] (2.9,-1.6) -- node[above,lbl]{\emph{node2}} (0,-1.6);
+  \draw[msg] (0,-2.4) -- node[above,lbl]{\code{PROC\_CREAT\_REQ}} (2.9,-2.4);
+  \draw[msg] (2.9,-2.4) -- node[above,lbl]{path, argv, envp, uid \dots} (6.9,-2.4);
+  \draw[msg] (6.9,-3.0) -- node[above,lbl]{fork} (9.6,-3.0);
+  \node[lbl, text=ink, anchor=west] at (9.75,-3.6) {waits};
+  \draw[msg] (6.9,-3.8) -- node[above,lbl]{pid 49} (2.9,-3.8);
+  \draw[msg] (2.9,-4.4) -- node[above,lbl]{\code{PUT\_RESP} 49} (0,-4.4);
+  \node[lbl, text=ink, anchor=east, align=right] at (-0.15,-5.3) {no return: now\\the shadow task};
+  \draw[msg] (2.9,-5.2) -- node[above,lbl]{\code{PROC\_GO\_REQ} go} (6.9,-5.2);
+  \draw[msg] (6.9,-5.8) -- node[above,lbl]{go} (9.6,-5.8);
+  \node[lbl, text=ink, anchor=west, align=left] at (9.75,-6.5) {\code{SET\_DISTRIBUTED}\\\code{execve()}};
+  \draw[msg, nodeB] (9.6,-7.4) -- node[above,lbl]{\code{SYSCALL\_REQ} write} (6.9,-7.4);
+  \draw[msg, nodeB] (6.9,-7.4) -- (2.9,-7.4);
+  \draw[msg, nodeB] (2.9,-7.4) -- node[above,lbl]{\code{RSYSCALL}} (0,-7.4);
+  \draw[msg, nodeA] (0,-8.2) -- node[above,lbl]{\code{SYSCALL\_RET\_REQ}} (2.9,-8.2);
+  \draw[msg, nodeA] (2.9,-8.2) -- (6.9,-8.2);
+  \draw[msg, nodeA] (6.9,-8.2) -- node[above,lbl]{\code{PUT\_RESP}} (9.6,-8.2);
+  \draw[msg, nodeB] (9.6,-9.2) -- node[above,lbl]{exit: \code{EXIT\_REQ}} (6.9,-9.2);
+  \draw[msg, nodeB] (6.9,-9.2) -- (2.9,-9.2);
+  \draw[msg, nodeB] (2.9,-9.2) -- node[above,lbl]{\code{REMOTE\_EXIT}} (0,-9.2);
+\end{tikzpicture}
+\caption{The life of a distributed process. Responses to the requests between the ikcd's
+are left out}\label{fig:exec}
+\end{figure}
+
+\begin{enumerate}
+\item It asks for the best node (\code{MAP\_REQ}) and waits at most \resMapTimeout{}
+  seconds. If the answer is this node, or there is none, it declines.
+\item It collects what the remote node needs: the path, the argument and environment
+  strings (which the kernel has already copied to the top of the new stack), user and
+  group, file creation mask, priority, the signals that are ignored or blocked, and which
+  of the file descriptors 0 to 31 will survive the \code{execve()}.
+\item It makes the task findable as a future shadow task and asks for the process to be
+  created (\code{PROC\_CREAT\_REQ}), waiting at most \resCreatTimeout{} seconds. On failure
+  it undoes the previous step and declines.
+\item It completes the \code{execve()}, but into an empty image: the same steps the ELF
+  loader takes, minus loading anything.
+\end{enumerate}
+
+Step 4 is the point of no return of an \code{execve()}. The other threads of the process
+are ended, files marked close-on-exec are closed, a parent waiting in \code{vfork()} is
+released, the old address space is freed, the name of the task becomes that of the new
+program. None of this is DKM code; it is what the kernel does for every \code{execve()}.
+Doing it properly, rather than keeping the old program around behind a sleeping task, is
+what makes the shadow task indistinguishable from the outside, and it means the shadow
+task holds almost no memory.
+
+While the handler waits in steps 1 and 3 the task holds a lock that keeps a debugger from
+attaching. The kernel's own loaders also sleep at this point, when they read the program
+from disk; the time limits keep the wait bounded when the ikcd is slow or gone.
+
+\subsection{The shadow task in the kernel}\label{sec:shadow}
+
+\subsubsection{Where it sleeps}
+
+When the handler returns, \code{execve()} has succeeded as far as the kernel is concerned,
+and the system call would return to a program that does not exist. The last lines of the
+system call therefore ask whether the task has become a shadow task, and if so it enters
+its loop there. At that place every lock of \code{execve()} has been released and its
+temporary data is freed; the task holds nothing. This matters at the end. A shadow task
+ends by calling the kernel's exit function, which does not return, and it may only be
+called from a place where nothing needs to be undone.
+
+The loop:
+
+\begin{lstlisting}[style=c]
+for (;;) {
+    run deferred work of this task        /* nobody else will: see below */
+    if (the distributed task has exited)
+        do_group_exit(its wait status);
+    if (a fatal signal is pending)
+        return;                           /* the signal ends the task */
+    if (signals are pending)
+        take each and send it on as a SIGNAL request;
+    if (an operation is queued) {
+        carry it out; send the result as a SYSCALL_RET request;
+        continue;
+    }
+    sleep until one of the above;
+}
+\end{lstlisting}
+
+The first line needs a remark. The kernel postpones some work of a task until the task
+is about to return to user mode, among it the final release of files it has closed. A
+task that never returns to user mode never gets there. If the shadow task did not run
+that work itself, the files closed by its \code{execve()} would stay open, and a parent
+waiting for the end of a pipe would wait forever.
+
+\subsubsection{How it does I/O for somebody else}
+
+The shadow task has to perform, say, a \code{read()} whose buffer is on another machine.
+In 2.2 one would have called the system call function with a kernel buffer after telling
+the kernel to accept kernel addresses as user addresses. That switch no longer exists,
+and the functions that read into kernel buffers do not work for every kind of file; they
+refuse, among others, \code{/dev/null} and everything in \code{/proc}.
+
+The shadow task has an address space of its own, which is empty. So it maps one small
+anonymous area, uses it as a scratch buffer, and calls the ordinary system call
+functions on it: for a write the data is copied into the area and written from there, for
+a read the result is copied out of it. Every kind of file works, with the same checks as
+for any process, because to the kernel it \emph{is} a process reading its own file into
+its own memory.
+
+\subsubsection{Signals}\label{sec:signals}
+
+A shadow task must notice every signal in order to pass it on. Two properties of signal
+delivery get in the way. A blocked signal does not wake a sleeping task. And a signal
+whose action is the default one and whose default is to end the process is not left for
+the task to find: the sender marks the whole process as killed on the spot.
+
+So when a task becomes a shadow task, its signal mask is cleared and every signal that
+is not ignored is given a handler. The handler is an address that is never called,
+because the task never returns to user mode; its only effect is that the signal is
+queued and the task woken. The loop then takes the signals from the queue itself, the
+way the kernel does for a task that reads signals through a file descriptor. Which
+signals were ignored and which were blocked was recorded before and sent along in the
+\code{PROC\_CREAT\_REQ}, and the distributed task starts with those settings, so that
+\code{nohup}, for one, works.
+
+\code{SIGKILL} cannot be caught. A shadow task that is killed sends, in its exit path,
+one last request: \code{SIGKILL} for the distributed task. \code{SIGSTOP} cannot be
+caught either, but it can be taken from the queue before the kernel acts on it, and is
+passed on; the distributed task stops, the shadow task does not.
+
+\subsubsection{Interrupted operations}
+
+A signal for the process may arrive while the shadow task is in the middle of an
+operation, typically blocked in a \code{read()} from the terminal when the user presses
+Ctrl-C. The operation returns early. The shadow task passes the signal on and then
+\emph{resumes the operation}, because whether the signal should interrupt the read is not
+its decision. That is decided on the remote node, where the distributed task receives the
+signal a moment later: if the signal ends the program, the exit report ends the shadow
+task; if a handler runs and the \code{read()} is to return or to be restarted, the remote
+kernel sends a \code{CANCEL\_REQ} for the operation it no longer waits for, and the
+shadow task abandons it. The semantics a program sees are the local ones.
+
+\subsection{The distributed task in the kernel}
+
+\subsubsection{Remote files}
+
+A remote file is an ordinary open file whose operations are implemented by DKM. It knows
+the origin node, the pid of the shadow task and a file descriptor number there. Reading,
+writing, seeking and the terminal control operations each build a \code{SYSCALL\_REQ},
+issue it through the kii and sleep until the result arrives. Closing the last reference
+sends a close without waiting.
+
+The wait can be interrupted by a signal. Then the request is taken back, a
+\code{CANCEL\_REQ} is sent if the ikcd had already fetched it, and the system call returns
+the way an interrupted system call does.
+
+Because a remote file is a file, everything that deals in files works on it without
+knowing: \code{dup()}, inheritance by \code{fork()}, \code{readv()}, \code{splice()}. A
+child of a distributed task shares its parent's link to the origin node, so its files
+work too.
+
+\subsubsection{Opening files}
+
+All ways to open a file lead through one function in \code{fs/open.c}. There a
+distributed task is diverted, unless the path is a local one: the open is forwarded, and
+on success the task gets a new remote file for the descriptor the shadow task obtained.
+
+\subsubsection{Exit}
+
+The exit path of the kernel reports the wait status of a distributed process, the value
+its parent would get from \code{wait()}, including the case that a signal ended it. The
+request is allocated when the task becomes distributed, so that a dying task does not
+depend on memory being available.
+
+\subsection{Visibility}
+
+\code{/proc/<pid>/dkm} shows the role of a task and both ends of the relation.
+\code{/proc/dkm} shows the registered ikcd, the number of pending requests, counters, and
+the shadow tasks of the node:
+
+\begin{lstlisting}[style=term]
+node1 # whereami --sleep 30 &
+node1 # cat /proc/$!/dkm                node1 # cat /proc/dkm
+role:   shadow                          node:   node1
+node:   node1                           ikcd:   40
+o_node: node1                           requests_pending:  0
+o_pid:  69                              exec_asked:        31
+r_node: node2                           exec_distributed:  7
+r_pid:  67                              ...
+file:   /bin/whereami                   shadow: 69 -> node2:67 /bin/whereami
+\end{lstlisting}
+
+\section{Implementation overview}
+
+\subsection{Source files}
+
+All paths are relative to \code{dkmp/v2}. The division into files is that of 1999; one
+file was added to the ikcd.
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}llp{86mm}@{}}
+\toprule
+ & File & Contents \\
+\midrule
+csd & \code{csd.c} & Main function, the threads, network requests to other nodes. \\
+ & \code{csc.c} & Collector: \code{/proc}, libraries, ELF headers, default requests, capable nodes. \\
+ & \code{csp.c} & Protocol: packing and unpacking of packets. \\
+ & \code{csdb.c} & The database. \\
+ & \code{csda.c} & Distribution arbiter and its message queue. \\
+ & \code{csl.c} & Logging to the screen or to syslog. \\
+ikcd & \code{ikcd.c} & Main function, the threads, responses to the kernel. \\
+ & \code{ikcq.c} & The request queues. \\
+ & \code{ikcr.c} & Request functions for both directions; the question to the csd. \\
+ & \code{ikcbl.c} & The backlog list. \\
+ & \code{ikcp.c} & Protocol: packing and unpacking of packets. \\
+ & \code{ikcl.c} & Logging. \\
+ & \code{ikcc.c} & New: the processes run for other nodes. \\
+csm & \code{csm.c} & The client; links \code{csd/csp.c}. \\
+kernel & \code{kernel/} & The patch, and copies of the three new files for reading. \\
+\bottomrule
+\end{tabular}
+\caption{Source files}\label{tab:sources}
+\end{table}
+
+\code{dkmctl\_sys.c}, which in 1999 generated the system call stub with a macro, became
+the inline function in \code{include/dkmctl.h}.
+
+\subsection{Header files}
+
+\code{include/cs.h} and \code{include/ikc.h} hold the constants and structures of the two
+services, as before. \code{include/linux/dkm.h} is a copy of the kernel's interface
+header, so the daemons can be built without installing kernel headers.
+
+\subsection{Sizes}
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+ & Source lines & Binary (static, stripped) \\
+\midrule
+Kernel change & \resPatchInsertions{} & \resDkmKernelBytes{} of kernel text and data \\
+csd & \resCsdLines{} & \resCsdSize{} \\
+ikcd & \resIkcdLines{} & \resIkcdSize{} \\
+csm & \resCsmLines{} & \resCsmSize{} \\
+\midrule
+Kernel image (\code{bzImage}) & & \resBzImage{} \\
+Initramfs, compressed & & \resInitramfs{} \\
+\bottomrule
+\end{tabular}
+\caption{Sizes. For comparison: the 1999 daemons are \resOldDaemonLines{} lines of C, and
+the 1999 kernel patch adds \resOldPatchLines{} lines}\label{tab:sizes}
+\end{table}

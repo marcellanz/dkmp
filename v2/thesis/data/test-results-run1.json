@@ -1,0 +1,298 @@
+{
+  "checks": [
+    {
+      "test": "T1",
+      "name": "node1 sees all three nodes alive",
+      "ok": true,
+      "detail": "node2 node1 node3\n"
+    },
+    {
+      "test": "T1",
+      "name": "node2 sees all three nodes alive",
+      "ok": true,
+      "detail": "node2 node1 node3\n"
+    },
+    {
+      "test": "T1",
+      "name": "node3 sees all three nodes alive",
+      "ok": true,
+      "detail": "node2 node1 node3\n"
+    },
+    {
+      "test": "T1",
+      "name": "node1 holds load and memory values of node2 and node3",
+      "ok": true,
+      "detail": ".node.node2.cpu.nrcpu=1\n.node.node2.load.active=0\n.node.node2.load.avg1=0.00\n.node.node2.load.avg5=0.00\n.node.node2.load.avg15=0.00\n.node.node2.mem.free=58470400\n.node.node2.mem.used=3391488\n.node.node2.mem.total=61861888\n.node.node3.cpu.nrcpu=1\n.node.node3.load.active=0\n.node.node3.load.avg1=0.00\n.node.node3.load.avg5=0.00\n.node.node3.load.avg15=0.00\n.node.node3.mem.free=58478592\n.node.node3.mem.used=3383296\n.node.node3.mem.total=61861888\n"
+    },
+    {
+      "test": "T1",
+      "name": "csm on node2 queries the database of node1",
+      "ok": true,
+      "detail": "1\n"
+    },
+    {
+      "test": "T1",
+      "name": "csm set / get / del",
+      "ok": true,
+      "detail": "some value\nerror from csd\n"
+    },
+    {
+      "test": "T2",
+      "name": "registered application is executable on all nodes",
+      "ok": true,
+      "detail": "node2 node1 node3\n"
+    },
+    {
+      "test": "T2",
+      "name": "capability request: present here, absent there, unknown library",
+      "ok": true,
+      "detail": "1\n0\n0\n"
+    },
+    {
+      "test": "T2",
+      "name": "node without the binary drops out of capnodes",
+      "ok": true,
+      "detail": "node2 node1\n"
+    },
+    {
+      "test": "T2",
+      "name": "application is not sent to a node that cannot run it",
+      "ok": true,
+      "detail": "local-fallback\n"
+    },
+    {
+      "test": "T3",
+      "name": "without ikcd every exec is local",
+      "ok": true,
+      "detail": "ikcd:\tnot registered\nwhereami: running on node3 as pid 49, local; hostname says node3, stdout is a terminal\n"
+    },
+    {
+      "test": "T3",
+      "name": "kii round trip GET_REQ / GET_ARGS / PUT_RESP",
+      "ok": true,
+      "detail": "dkm: ikcd registered, pid 50\ndkmtest: GET_REQ  pid 51 req 1 id 4\ndkmtest: GET_ARGS app \"/bin/echo\"\nchild: exec done\ndkmtest: PUT_RESP node \"node3\"\ndkmtest: GET_REQ again -> 1, req -1 (1 = nothing pending)\ndkmtest: child pid 51 (asked as pid 51) exit status 0, 0.114 s\n"
+    },
+    {
+      "test": "T3",
+      "name": "unanswered request: exec falls back to local after the timeout",
+      "ok": true,
+      "detail": "dkm: ikcd registered, pid 52\nchild: exec done\ndkmtest: child done after 2.02 s without an answer, status 0\n"
+    },
+    {
+      "test": "T3",
+      "name": "remote creation that nobody performs falls back to local",
+      "ok": true,
+      "detail": "dkmtest: GET_REQ  pid 55 req 1 id 6\ndkmtest: GET_ARGS app \"/bin/echo\"\ndkmtest: PUT_RESP node \"node9\"\ndkm: ikcd registered, pid 54\ndkmtest: GET_REQ again -> 0, req 10 (1 = nothing pending)\nchild: exec done\ndkmtest: child pid 55 (asked as pid 55) exit status 0, 6.550 s\n"
+    },
+    {
+      "test": "T3",
+      "name": "daemon death fails pending requests and unregisters",
+      "ok": true,
+      "detail": "dkm: ikcd registered, pid 56\ndkmtest: exiting with the request pending\nchild: exec done\ndkm: ikcd unregistered\nikcd:\tnot registered\nrequests_pending:\t0\n"
+    },
+    {
+      "test": "T3",
+      "name": "ikcd registers again",
+      "ok": true,
+      "detail": "ikcd:\t60\n"
+    },
+    {
+      "test": "T4",
+      "name": "idle node runs its program itself",
+      "ok": true,
+      "detail": "whereami: running on node1 as pid 69, local; hostname says node1, stdout is a terminal\n"
+    },
+    {
+      "test": "T4",
+      "name": "csd notices the local load",
+      "ok": false,
+      "detail": "0\n"
+    },
+    {
+      "test": "T4",
+      "name": "loaded node sends the program to another node",
+      "ok": false,
+      "detail": "whereami: running on node1 as pid 84, local; hostname says node1, stdout is a terminal\n"
+    },
+    {
+      "test": "T4",
+      "name": "its output appears on the terminal it was started from",
+      "ok": true,
+      "detail": "whereami: running on node1 as pid 84, local; hostname says node1, stdout is a terminal\n"
+    },
+    {
+      "test": "T4",
+      "name": "origin task is a shadow task (/proc/<pid>/dkm, /proc/dkm)",
+      "ok": true,
+      "detail": "role:\tshadow\nnode:\tnode1\no_node:\tnode1\no_pid:\t85\nr_node:\tnode2\nr_pid:\t46\nfile:\t/bin/whereami\nshadow:\t85 -> node2:46 /bin/whereami\n"
+    },
+    {
+      "test": "T4",
+      "name": "remote task is a distributed task",
+      "ok": false,
+      "detail": ""
+    },
+    {
+      "test": "T5",
+      "name": "exit status of the distributed process reaches the parent",
+      "ok": true,
+      "detail": "status 42\nwhereami: running on node2 as pid 48, distributed from node1 (pid 93 there); hostname says node1, stdout is a terminal\n"
+    },
+    {
+      "test": "T5",
+      "name": "stdin and stdout through pipes",
+      "ok": true,
+      "detail": "through-a-pipe\n"
+    },
+    {
+      "test": "T5",
+      "name": "open() is forwarded: a file that exists only on the origin node",
+      "ok": true,
+      "detail": "only-on-node1\ndcat: /tmp/missing: No such file or directory\nrc=1\nls: /tmp/origin.txt: No such file or directory\n"
+    },
+    {
+      "test": "T5",
+      "name": "relative paths resolve in the origin's working directory",
+      "ok": true,
+      "detail": "relative\n"
+    },
+    {
+      "test": "T5",
+      "name": "redirection to and from files on the origin node",
+      "ok": true,
+      "detail": "only-on-node1\n"
+    },
+    {
+      "test": "T5",
+      "name": "256 KiB read and written through the shadow task unchanged",
+      "ok": true,
+      "detail": "7e331c4ff1658778081b7b6a28e55dd7  -\n7e331c4ff1658778081b7b6a28e55dd7  -\n"
+    },
+    {
+      "test": "T5",
+      "name": "SIGTERM to the shadow task ends the distributed process (status 143)",
+      "ok": true,
+      "detail": "whereami: running on node2 as pid 56, distributed from node1 (pid 105 there); hostname says node1, stdout is a terminal\nTerminated\nrc=143\n"
+    },
+    {
+      "test": "T5",
+      "name": "SIGKILL to the shadow task takes the distributed process with it",
+      "ok": true,
+      "detail": "whereami: running on node2 as pid 57, distributed from node1 (pid 107 there); hostname says node1, stdout is a terminal\nrc=137\nleft=1\n"
+    },
+    {
+      "test": "T5",
+      "name": "terminal input reaches the distributed process; Ctrl-D ends it",
+      "ok": true,
+      "detail": "dcat; echo rc=$?\ntyped line\ntyped line\nrc=0\n/tmp # \u001b[6n"
+    },
+    {
+      "test": "T5",
+      "name": "Ctrl-C on the terminal interrupts the distributed process",
+      "ok": true,
+      "detail": "mandel -q -i 100000 -r 1000; echo rc=$?\n^C\n/tmp # \u001b[6nleft=1\n"
+    },
+    {
+      "test": "T5",
+      "name": "no request and no shadow task left behind",
+      "ok": true,
+      "detail": "requests_pending:\t0\n"
+    },
+    {
+      "test": "T6",
+      "name": "20 % loss: 10 distributed runs, each with the right status (10/10)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "test": "T6",
+      "name": "20 % loss: no output duplicated or lost",
+      "ok": true,
+      "detail": "[1, 1, 1, 1, 1, 1, 1, 1, 1, 1]"
+    },
+    {
+      "test": "T6",
+      "name": "20 % loss: forwarded file arrives unchanged",
+      "ok": true,
+      "detail": "ee9762749fc5338b6c9b0948d14219c7  -\n"
+    },
+    {
+      "test": "T6",
+      "name": "nothing left pending after the loss test",
+      "ok": true,
+      "detail": "requests_pending:\t0\n"
+    },
+    {
+      "test": "T7",
+      "name": "all on node1: 6 jobs finished with the same result",
+      "ok": true,
+      "detail": "mandel: pid 173 on node1 (local), checksum 5189015, 99.80 s\nmandel: pid 174 on node1 (local), checksum 5189015, 99.76 s\nmandel: pid 175 on node1 (local), checksum 5189015, 99.80 s\nmandel: pid 176 on node1 (local), checksum 5189015, 99.77 s\nmandel: pid 177 on node1 (local), checksum 5189015, 99.76 s\nmandel: pid 178 on node1 (local), checksum 5189015, 99.77 s\n"
+    },
+    {
+      "test": "T7",
+      "name": "distributed by load: 6 jobs finished with the same result",
+      "ok": true,
+      "detail": "mandel: pid 70 on node3 (distributed from node1), checksum 5189015, 51.38 s\nmandel: pid 93 on node2 (distributed from node1), checksum 5189015, 51.13 s\nmandel: pid 71 on node3 (distributed from node1), checksum 5189015, 51.38 s\nmandel: pid 95 on node2 (distributed from node1), checksum 5189015, 51.10 s\nmandel: pid 94 on node2 (distributed from node1), checksum 5189015, 51.12 s\nmandel: pid 72 on node3 (distributed from node1), checksum 5189015, 51.40 s\n"
+    },
+    {
+      "test": "T7",
+      "name": "the jobs were spread over more than one node",
+      "ok": true,
+      "detail": "['node2', 'node2', 'node2', 'node3', 'node3', 'node3']"
+    }
+  ],
+  "measurements": {
+    "boot_three_nodes_to_shell": {
+      "value": 2.1,
+      "unit": "s"
+    },
+    "bzImage_size": {
+      "value": 1257984,
+      "unit": "bytes"
+    },
+    "initramfs_size": {
+      "value": 949720,
+      "unit": "bytes"
+    },
+    "kii_map_round_trip": {
+      "value": 114.0,
+      "unit": "ms"
+    },
+    "forwarded_io_256KiB": {
+      "value": 1.03,
+      "unit": "s"
+    },
+    "distributed_exec": {
+      "value": 17.6,
+      "unit": "ms per process"
+    },
+    "local_exec_with_map_request": {
+      "value": 12.0,
+      "unit": "ms per process"
+    },
+    "loss_test_duration": {
+      "value": 60.8,
+      "unit": "s"
+    },
+    "frames_dropped_by_hub": {
+      "value": 67,
+      "unit": "frames"
+    },
+    "six_jobs_one_node": {
+      "value": 99.9,
+      "unit": "s"
+    },
+    "six_jobs_three_nodes": {
+      "value": 51.5,
+      "unit": "s"
+    },
+    "placement": {
+      "value": "node2:3 node3:3",
+      "unit": "jobs"
+    },
+    "speedup": {
+      "value": 1.94,
+      "unit": "x"
+    }
+  }
+}

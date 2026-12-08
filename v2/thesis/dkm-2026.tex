@@ -1,0 +1,123 @@
+% DKM, Distributed Kernel Multiprocessing: the 1999 thesis, rewritten for the
+% 2026 implementation on Linux 7.4.
+%
+% Build: latexmk -pdf dkm-2026.tex   (results.tex and checks.tex are generated
+% from the test run by scripts/results2tex.py)
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=27mm]{geometry}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc,fit,shapes.geometric,shapes.misc,backgrounds}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{nodeA}{HTML}{257DE0}
+\definecolor{nodeB}{HTML}{F47230}
+\definecolor{nodeC}{HTML}{00B894}
+\definecolor{ink}{HTML}{191919}
+\definecolor{soft}{HTML}{666666}
+\definecolor{rule}{HTML}{C8C8C4}
+\definecolor{fillA}{HTML}{E6F0FC}
+\definecolor{fillB}{HTML}{FDEDE3}
+\definecolor{fillC}{HTML}{E0F6F1}
+\definecolor{fillN}{HTML}{F3F3F1}
+
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt plus 2pt minus 1pt}
+\renewcommand{\arraystretch}{1.15}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=single,
+  rulecolor=\color{rule},
+  xleftmargin=4pt, xrightmargin=4pt,
+  aboveskip=8pt, belowskip=6pt,
+  showstringspaces=false,
+  breaklines=true,
+}
+\lstdefinestyle{c}{language=C}
+\lstdefinestyle{term}{backgroundcolor=\color{fillN}}
+
+\tikzset{
+  >={Stealth[length=2.2mm]},
+  box/.style={draw=ink, rounded corners=2pt, fill=white, align=center,
+              minimum height=8mm, inner sep=5pt, font=\small},
+  thread/.style={draw=ink, ellipse, fill=white, align=center, inner sep=2pt, font=\small},
+  queue/.style={draw=ink, fill=fillN, align=center, minimum height=6mm, minimum width=24mm,
+                font=\small},
+  kernel/.style={draw=ink, fill=fillN, align=center, font=\small, inner sep=5pt},
+  lbl/.style={font=\scriptsize, text=soft, align=center},
+  msg/.style={->, thick},
+  node1/.style={draw=nodeA, fill=fillA}, node2/.style={draw=nodeB, fill=fillB},
+  node3/.style={draw=nodeC, fill=fillC},
+}
+
+\newcommand{\code}[1]{\texttt{#1}}
+% packet layouts: a row of framed boxes, widths in units of the first argument (em)
+\newlength{\pktunit}
+\newcommand{\pktrow}[2]{\setlength{\pktunit}{#1em}\mbox{\setlength{\fboxsep}{2pt}#2}}
+\newcommand{\pbox}[2]{\framebox[\dimexpr #1\pktunit\relax][c]{\strut\footnotesize #2}\hspace{-\fboxrule}\ignorespaces}
+\newcommand{\then}{Then}
+\newcommand{\now}{Now}
+
+% measured values and the list of checks, generated from the test run
+\input{results}
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+\vspace*{28mm}
+{\Huge\bfseries DKM, Distributed Kernel\\[2mm] Multiprocessing\par}
+\vspace{8mm}
+{\Large Revisited on Linux 7.4\par}
+\vspace{22mm}
+{\large December 2026\par}
+\vspace{22mm}
+\begin{tabular}{@{}rl@{}}
+Original work: & Diplomarbeit 718/1999, FHSO, submitted 17 December 1999 \\
+Original author: & Marcel Lanz \\
+Original supervisor: & Rolf Schmutz (FHSO); expert: Georges Schild (Ascom) \\[3mm]
+This revision: & version 2.0, port to Linux 7.4, third stage implemented, \\
+ & function tests defined and run, report rewritten in English \\
+\end{tabular}
+\vfill
+\begin{minipage}{0.86\textwidth}
+\small
+\textbf{About this document.}
+The 1999 report describes a system of which two of three stages existed. This document
+follows its chapter structure so the two can be read side by side, but describes the
+system as it runs today, on a kernel twenty-seven years younger, with the third stage
+built. The port, the new code, the tests and this text were produced in December 2026 by
+Claude (Anthropic) at Marcel Lanz's request, working from the original report and
+sources. Every measurement in it comes from a test run of that implementation; where
+something was not built or not measured, it says so.
+\end{minipage}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+\listoffigures
+\newpage
+
+\input{part1}
+\input{part2}
+\input{part3}
+\input{part4}
+
+\end{document}

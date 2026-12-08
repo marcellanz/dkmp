@@ -1,0 +1,626 @@
+% Section 6: design and implementation
+
+\section{Design and implementation of the system}
+
+\subsection{General overview}
+
+Every node runs the same three components (Figure~\ref{fig:overview}): the kernel with
+its system call \code{dkmctl()}, the ikcd and the csd. The kernel and the ikcd talk
+through system calls and a signal, the ikcd and the csd through message queues, and the
+daemons of different nodes through UDP: port 7678 for the csd, with multicast for
+announcements, and port 7876 for the ikcd.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[node distance=7mm and 12mm]
+  \node[kernel, minimum width=28mm, minimum height=44mm, align=center] (k) {Linux kernel\\[2mm]\code{kernel/dkm.c}};
+  \node[box, anchor=west, minimum width=26mm] (sc) at ($(k.east)+(-3mm,-10mm)$) {system call\\\code{dkmctl()}};
+  \node[thread, right=24mm of sc, minimum width=20mm, minimum height=11mm] (ikcd) {ikcd};
+  \node[thread, above=16mm of ikcd, minimum width=20mm, minimum height=11mm] (csd) {csd};
+  \node[box, right=18mm of csd] (p1) {UDP 7678};
+  \node[box, right=18mm of ikcd] (p2) {UDP 7876};
+  \node[lbl, above=1mm of p1] (n1) {requests and responses (unicast)\\hello to 224.0.1.178 (multicast)};
+  \node[lbl, below=1mm of p2] (n2) {requests and responses (unicast)};
+  \draw[msg,<->] (sc) -- node[lbl,above]{system calls} node[lbl,below]{\code{SIGUSR2}} (ikcd);
+  \draw[msg,<->] (ikcd) -- node[lbl,right]{message queues} (csd);
+  \draw[msg,<->] (csd) -- (p1);
+  \draw[msg,<->] (ikcd) -- (p2);
+\end{tikzpicture}
+\caption{DKM overview: the components on one node}\label{fig:overview}
+\end{figure}
+
+When a node distributes load it should avoid nodes that are busy and prefer those that
+are able to do the work. So that nothing has to be asked at the moment a program starts,
+the information is collected periodically in advance. Each node fetches it from the
+others itself. The price, as the 1999 report notes, is traffic: every node asks every
+other node. A subscription scheme would roughly halve the number of packets; it was
+considered then and left out, and still is.
+
+\subsection{Capability and system information daemon (csd)}
+
+\subsubsection{Design}
+
+The csd is one process with four threads around one database
+(Figure~\ref{fig:csd}).
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[node distance=9mm and 14mm]
+  \node[draw=ink, cylinder, shape border rotate=90, aspect=0.25, minimum width=22mm,
+        minimum height=16mm, fill=fillN, font=\small] (db) {csdb};
+  \node[thread, above left=7mm and 9mm of db, font=\footnotesize] (upd) {\code{update\_db}};
+  \node[thread, above right=7mm and 9mm of db, font=\footnotesize] (hello) {\code{send\_hello\_packets}};
+  \node[thread, below right=7mm and 9mm of db, font=\footnotesize] (recv) {\code{receive\_packets}};
+  \node[thread, below left=7mm and 9mm of db, font=\footnotesize] (best) {\code{best\_node}};
+  \node[box, left=7mm of upd, font=\scriptsize] (rc) {\code{def\_req.rc}\\\code{reg\_apps.rc}};
+  \node[box, left=7mm of best, font=\scriptsize] (mq) {message queues\\to ikcd};
+  \node[box, right=7mm of $(hello.east)!0.5!(recv.east)$, minimum height=30mm, fill=fillN] (net) {net-\\work};
+  \foreach \t in {upd,hello,recv,best} \draw[msg,<->] (\t) -- (db);
+  \draw[msg] (rc) -- (upd);
+  \draw[msg,<->] (mq) -- (best);
+  \draw[msg] (hello) -- (hello -| net.west);
+  \draw[msg,<->] (recv) -- (recv -| net.west);
+  \draw[msg,<->] (upd) to[bend left=26] (net.north);
+\end{tikzpicture}
+\caption{csd overview: four threads and the database}\label{fig:csd}
+\end{figure}
+
+\textbf{Sending hello packets.} Every \resHelloRate{} seconds the thread
+\code{send\_hello\_packets} sends a hello packet to the multicast group 224.0.1.178. Every
+DKM node is a member of the group and learns from these packets which nodes exist. A
+multicast group rather than a broadcast spares machines that are not DKM nodes from
+having to look at the packets. A hello packet carries the name of the node, its load
+averages of the last 1, 5 and 15 minutes and, new in this revision, the number of
+processes that are runnable at that moment. A node also receives its own hello packets;
+that is how it enters itself into the list of live nodes.
+
+\textbf{Updating the database.} Every \resUpdateRate{} seconds the thread
+\code{update\_db} reads the state of its own node from \code{/proc}, asks every live node
+for the values listed in \code{def\_req.rc}, and determines for every program listed in
+\code{reg\_apps.rc} which nodes are able to run it. New in this revision, it also removes
+nodes whose last hello packet is older than \resAliveTimeout{} seconds. In 1999 a node was
+dropped only when a request to it timed out.
+
+\textbf{Receiving and answering requests.} The thread \code{receive\_packets} listens on
+UDP port 7678 and answers database requests and capability requests one after the other
+in the order of arrival. Unknown packets are discarded.
+
+\textbf{Finding the best node.} The thread \code{best\_node} is the distribution arbiter.
+It receives the path of a program from the ikcd over a message queue and answers with the
+name of a node. A program that is not registered for distribution is answered with the
+name of the local node.
+
+\subsubsection{The database csdb}
+
+The database is a tree of entries in the memory of the csd. Each entry has a name,
+optionally a value, and pointers to its parent, its children and its neighbours:
+
+\begin{lstlisting}[style=c]
+struct csdbe {
+    char *name;            /* the entry's name */
+    char *value;           /* the entry's value */
+    struct csdbe *childs;  /* its children */
+    struct csdbe *parent;  /* its parent */
+    struct csdbe *next;    /* the next entry on the same level */
+    struct csdbe *prev;    /* the previous entry on the same level */
+    time_t mtime;          /* time of last modification */
+    unsigned is_leaf;      /* it is a leaf or not */
+};
+\end{lstlisting}
+
+A key names a path from the root. Its parts are separated by dots, and the leading dot is
+the root (Figure~\ref{fig:key}). The notation resembles a reversed DNS name.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[level distance=9mm, sibling distance=24mm,
+    every node/.style={font=\small\ttfamily},
+    level 2/.style={sibling distance=22mm}, level 3/.style={sibling distance=13mm},
+    level 4/.style={sibling distance=9mm}]
+  \node {.}
+    child { node {alive}
+      child { node {node1} child { node {loadavg1} } child { node {active} } child { node {addr} } }
+      child { node {node2} } }
+    child { node {node}
+      child { node {node1}
+        child { node {load} child { node {avg1} } child { node {active} } }
+        child { node {mem} child { node {free} } child { node {total} } } } }
+    child { node {app}
+      child { node {/bin/mandel} child { node {lib} } child { node {capnodes} } } };
+\end{tikzpicture}
+\caption{Keys of the csdb as a tree; \code{.node.node1.mem.free} is one key}\label{fig:key}
+\end{figure}
+
+The sections of the database are those of 1999:
+
+\begin{description}[leftmargin=1.9cm,style=nextline]
+\item[\code{.alive}] The nodes that send hello packets, with the load values of their last
+  packet and, new, the address the packet came from.
+\item[\code{.app}] The programs registered for distribution. \code{lib} lists the shared
+  libraries a program needs, \code{capnodes} the nodes that are able to run it.
+\item[\code{.config}] \code{def\_db\_req} lists the keys that are asked from other nodes.
+  New: \code{force\_node}, which pins every registered program to one node and exists for
+  tests and demonstrations.
+\item[\code{.node}] The system information of all known nodes: load, memory, processors,
+  uptime. Complete for the local node, for the others what \code{def\_db\_req} lists.
+\item[\code{.lib}] The shared libraries the local node offers.
+\end{description}
+
+A key part must not contain a dot, so \code{libc.so.6} is stored as \code{libc\_so\_6}.
+The 1999 report calls this a weakness of the key concept; it is unchanged, and the same
+rule is now also applied to program paths, which the old code stored unescaped.
+
+All functions that access the database take its mutex; values are handed out as copies.
+The functions are those of 1999:
+
+\begin{quote}\small\ttfamily
+csdb\_set\_value\_for\_key(key, value)\\
+csdb\_get\_value\_for\_key(key, \&value)\\
+csdb\_append\_value\_for\_key(key, value, separator)\\
+csdb\_remove\_from\_key(key)\\
+csdb\_get\_child\_names\_for\_key(key, \&names, \&names\_as\_string)\\
+csdb\_key\_exist(key), csdb\_is\_valid\_key(key)\\
+csdb\_dump\_from\_key(key, fd), csdb\_get\_mtime\_for\_key(key)
+\end{quote}
+
+\subsubsection{Network communication}
+
+Every request is one UDP datagram to port 7678, and so is every response. Either can be
+lost. A request that gets no response within \resCsdTimeout{} second is dropped and
+repeated in the next update cycle.
+
+All packets start with a version and a type (Figure~\ref{fig:cspackets}). Lengths are
+16~bit; in 1999 they were in the byte order of the sending machine, now they are in
+network byte order, and the protocol version went from 1 to 2 with that change.
+
+\begin{figure}[ht]
+\centering
+\pktrow{0.84}{\pbox{4}{ver}\pbox{6}{CS\_REQ}\pbox{6}{request}\pbox{6}{key len}\pbox{9}{key}\pbox{7}{value len}\pbox{9}{value}}\\[1mm]
+{\scriptsize database request; request is CS\_GET, CS\_DEL, CS\_LS (these without a value) or CS\_SET}\\[4mm]
+\pktrow{0.84}{\pbox{4}{ver}\pbox{6}{CS\_CAP}\pbox{9}{CS\_CAPEXEC}\pbox{6}{length}\pbox{22}{requirements}}\\[1mm]
+{\scriptsize capability request}\\[4mm]
+\pktrow{0.84}{\pbox{4}{ver}\pbox{7}{CS\_HELLO}\pbox{2}{n}\pbox{6}{node}\pbox{2}{n}\pbox{5}{avg1}\pbox{2}{n}\pbox{5}{avg5}\pbox{2}{n}\pbox{5}{avg15}\pbox{2}{n}\pbox{5}{active}}\\[1mm]
+{\scriptsize hello; every field has a one-byte length n in front; ``active'' is new}\\[4mm]
+\pktrow{0.84}{\pbox{4}{ver}\pbox{17}{CS\_WDATA or CS\_NDATA}\pbox{6}{errno}\pbox{6}{length}\pbox{14}{data (WDATA only)}}\\[1mm]
+{\scriptsize response}
+\caption{Packets of the csd}\label{fig:cspackets}
+\end{figure}
+
+\subsubsection{Capabilities}
+
+A node is able to run a program if it has the program and every shared library the
+program needs. In 1999 the libraries of the node came from the output of
+\code{ldconfig -p} and those of a program from \code{ld-linux.so.2 --list}. The node
+image used here has neither tool. The csd now reads the library directories itself and
+takes the needs of a program from its ELF headers (the interpreter and the
+\code{DT\_NEEDED} entries).
+
+A capability request carries a list of words. A word that starts with a slash is a file
+that must be executable on the asked node; any other word is a library that must be
+known there. The first kind is new: the 1999 check asked only about libraries and took
+for granted that the program file itself was everywhere.
+
+\subsubsection{The arbiter}\label{sec:arbiter}
+
+The goodness of a node is computed from its load averages $l_1$, $l_5$ and $l_{15}$ as
+in 1999:
+\[
+  \mathit{bench} = \frac{0.7}{1+l_1} + \frac{0.2}{1+l_5} + \frac{0.1}{1+l_{15}}
+\]
+Among the live nodes that are able to run the program, the one with the highest value
+wins.
+
+Run as it stood, this formula has two weaknesses that only show once processes really
+move. A load average needs most of a minute to register a new process, so three jobs
+started in quick succession all go to the node that looked best for the first. And when
+all nodes are idle, the winner is whichever comes first in the list, so an idle node
+sends its work away for no reason. The 1999 report expected that the decision would
+need more parameters and names some. Three refinements were made, all to the one-minute
+term or the comparison, none to the formula:
+
+\begin{itemize}
+\item $l_1$ is replaced by the number of processes runnable right now, per processor, if
+  that is larger. The number travels in the hello packet. Because it is a snapshot, the
+  csd takes the smallest of three samples a few milliseconds apart: a computing process
+  is in all three, a process that happens to be awake is not.
+\item Each placement the arbiter has made in the last \resRecentWindow{} seconds counts
+  as one more runnable process on the chosen node. By then the hello packets show it.
+\item The local node keeps a program unless another node is better by more than 0.05.
+\end{itemize}
+
+\subsubsection{Termination and signals}
+
+\code{SIGINT} and \code{SIGTERM} end the daemon in an orderly way; \code{SIGHUP} makes it
+write its database to \code{/tmp/db\_dump}, one \code{key=value} line per entry, without
+ending. (The 1999 text gives \code{SIGHUP} both meanings in different sentences.)
+
+\subsection{Inter kernel communication daemon (ikcd)}
+
+\subsubsection{Design}
+
+The ikcd is one process with several threads and queues between them
+(Figure~\ref{fig:ikcd}). A request always originates in a kernel. Take the request to
+start a program on another node:
+
+\begin{enumerate}
+\item A process calls \code{execve()}. Its kernel decides, with the help of the csd, that
+  another node should run the program, prepares a request and signals the ikcd.
+\item The \emph{kernel request collector} fetches type and arguments of the request with
+  \code{dkmctl()}.
+\item It puts the request on a \emph{pending\_out} queue.
+\item An \emph{outgoing request worker} takes it from the queue,
+\item packs it into a UDP datagram
+\item and sends it to the other node.
+\item There the \emph{incoming request collector} receives the datagram, builds a request
+  from it
+\item and puts it on the \emph{pending\_in} queue.
+\item An \emph{incoming request worker} takes it
+\item and has it carried out, in this case by creating a process, in other cases by
+  passing it to its kernel with \code{dkmctl()}.
+\item The worker sends the result back.
+\item The outgoing worker on the origin node, which has been waiting for it, receives the
+  result
+\item and hands it to its kernel with \code{dkmctl()}.
+\end{enumerate}
+
+Between steps 1 and 13 the task that caused the request sleeps in its kernel.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[node distance=6mm and 10mm]
+  \node[kernel, minimum width=30mm, minimum height=12mm] (ki) {kernel interface\\\code{dkmctl(cmd, pid, req, argv)}};
+  \node[thread, above left=12mm and 2mm of ki] (kc) {kernel request\\collector};
+  \node[queue, right=9mm of kc] (qo) {pending\_out};
+  \node[thread, right=9mm of qo] (ow) {outgoing request\\worker \#1 \dots\ \#n};
+  \node[thread, below right=12mm and -10mm of ki] (ic) {incoming request\\collector};
+  \node[queue, left=9mm of ic] (qi) {pending\_in};
+  \node[thread, left=9mm of qi] (iw) {incoming request\\worker \#1 \dots\ \#n};
+  \node[box, fill=fillN, minimum height=52mm, right=16mm of $(ow.east)!0.5!(ic.east)$] (net) {net-\\work};
+  \draw[msg] (ki) -- node[lbl,left]{1,\,2} (kc);
+  \draw[msg] (kc) -- node[lbl,above]{3} (qo);
+  \draw[msg] (qo) -- node[lbl,above]{4} (ow);
+  \draw[msg,<->] (ow) -- node[lbl,above]{5,\,6,\,12} (ow -| net.west);
+  \draw[msg] (ow) to[out=-100,in=20] node[lbl,right]{13} (ki.east);
+  \draw[msg] (ic -| net.west) -- node[lbl,below]{7} (ic);
+  \draw[msg] (ic) -- node[lbl,below]{8} (qi);
+  \draw[msg] (qi) -- node[lbl,below]{9} (iw);
+  \draw[msg] (iw) to[out=80,in=200] node[lbl,left]{10} (ki.west);
+  \draw[msg] (iw.south) to[out=-20,in=-150] node[lbl,below]{11} (net.south west);
+\end{tikzpicture}
+\caption{ikcd overview. The numbers are the steps in the text}\label{fig:ikcd}
+\end{figure}
+
+Several workers serve each direction so that a slow request does not hold up the others.
+In 1999 the only request that crossed the network was the creation of a process, and one
+such request has nothing to do with the next. With stage three, requests belong together:
+the writes of one process must arrive in order, and the notice that it has exited must
+not overtake them. The design was changed in one point for this. Every outgoing worker
+has its own queue, and the collector puts all requests that concern the same process on
+the same queue. A worker sends one request at a time and waits for the response, so the
+requests of one process reach the other node in the order the kernel issued them, while
+different processes still do not wait for each other.
+
+\subsubsection{The request}
+
+A request is described by one structure, as in 1999, which has grown with the request
+types:
+
+\begin{lstlisting}[style=c]
+struct ikc_request {
+    struct sockaddr_in cliaddr;    /* incoming: address of the sender */
+    socklen_t cli_len;
+    unsigned int request_nbr;      /* request number, see the backlog list */
+    unsigned short host_id;
+    unsigned char thread_id;
+    unsigned short seq_nbr;
+    int req;                       /* type of the request */
+    uint32_t id;                   /* outgoing: id of the kernel's request */
+    char o_node[IKC_MAX_NODE_LEN]; /* node the process comes from */
+    char r_node[IKC_MAX_NODE_LEN]; /* node the process runs on */
+    pid_t o_pid;                   /* pid on the origin node */
+    pid_t r_pid;                   /* pid on the remote node */
+    union { ... } u;               /* the arguments, by request type */
+    char *data;                    /* argument block, I/O data */
+    uint32_t data_len;
+    int status;                    /* the response: 0 or errno */
+    ...
+};
+\end{lstlisting}
+
+The argument structure of 1999, six untyped pointers, is still what \code{dkmctl()} takes;
+inside the ikcd the arguments of each request type now have a structure of their own.
+
+\subsubsection{Definition of the requests}
+
+Table~\ref{tab:requests} lists the requests. The first two are those of 1999.
+\code{MAP\_REQ} never leaves the node: it is the question to the arbiter.
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}llp{78mm}@{}}
+\toprule
+Request & Direction & Purpose and response \\
+\midrule
+\code{MAP\_REQ} (1) & kernel $\to$ csd & Which node should run this program? Response: a node name. \\
+\code{PROC\_CREAT\_REQ} (10) & origin $\to$ remote & Prepare a process for this program, with these arguments, environment, user and signal settings. Response: its pid. \\
+\code{PROC\_GO\_REQ} (12) & origin $\to$ remote & Start the prepared process, or drop it. \\
+\code{SYSCALL\_REQ} (11) & remote $\to$ origin & The shadow task is to perform an operation: read, write, open, close, lseek or ioctl. Response: accepted or not. \\
+\code{SYSCALL\_RET\_REQ} (13) & origin $\to$ remote & The result of such an operation, with data. \\
+\code{SIGNAL\_REQ} (14) & origin $\to$ remote & A signal that was sent to the shadow task. \\
+\code{CANCEL\_REQ} (15) & remote $\to$ origin & The distributed task no longer waits for an operation. \\
+\code{EXIT\_REQ} (16) & remote $\to$ origin & The distributed process has exited, with this status. \\
+\bottomrule
+\end{tabular}
+\caption{The requests. Numbers are the values used in packets and in \code{dkmctl()}}\label{tab:requests}
+\end{table}
+
+An operation on behalf of a distributed task is deliberately two requests in opposite
+directions, not one request with a late response. A \code{read()} from a terminal may
+take minutes. If its result were the response, the sending worker would have to choose
+between giving up and repeating the request, and the receiving worker would be blocked
+for as long as the user thinks. With two requests, each is answered at once, no thread of
+any ikcd waits for a user, and both directions use the same machinery. It is also what
+Figure~28 of the 1999 report draws: system call requests to the distributed task and
+system call requests to the shadow task.
+
+\subsubsection{Packet formats}
+
+Each request and each response is one UDP datagram to or from port 7876. The header is
+that of 1999 with the byte order fixed: version, type and a 16-bit request id made of
+the sending thread's number and its sequence number (Figure~\ref{fig:ikcpackets}).
+
+\begin{figure}[ht]
+\centering
+\pktrow{0.84}{\pbox{4}{ver}\pbox{3}{10}\pbox{6}{req id}\pbox{6}{o\_pid}\pbox{7}{o\_node}\pbox{8}{file name}\pbox{13}{settings}}\\[-0.2mm]
+\pktrow{0.84}{\pbox{47}{argv and envp strings}}\\[1mm]
+{\scriptsize PROC\_CREAT\_REQ; settings are argc, envc, uid, gid, umask, nice, open descriptors, ignored and blocked
+signals.\\ The response is: ver, 30, req id, r\_pid}\\[4mm]
+\pktrow{0.84}{\pbox{4}{ver}\pbox{3}{11}\pbox{6}{req id}\pbox{5}{o\_pid}\pbox{5}{r\_pid}\pbox{6}{cookie}\pbox{3}{op}\pbox{3}{fd}\pbox{8}{flags, arg}\pbox{4}{data}}\\[1mm]
+{\scriptsize SYSCALL\_REQ}\\[4mm]
+\pktrow{0.84}{\pbox{4}{ver}\pbox{3}{13}\pbox{6}{req id}\pbox{6}{r\_pid}\pbox{6}{cookie}\pbox{8}{result}\pbox{14}{data}}\\[1mm]
+{\scriptsize SYSCALL\_RET\_REQ. The response to every request except PROC\_CREAT\_REQ is: ver, 31, req id, status}
+\caption{The larger packets of the ikcd. Strings and data carry a 16-bit length}\label{fig:ikcpackets}
+\end{figure}
+
+One request is one datagram. That bounds the size of everything: the arguments and
+environment of a program to \resMaxArgs{}\,KiB, the data of one forwarded read or write
+to \resMaxIo{}\,KiB. A larger read or write is carried out in pieces by the kernel. A
+datagram of that size is split into Ethernet frames by IP, and losing one frame loses
+the datagram, so large transfers suffer more from a lossy network than small ones.
+
+\subsubsection{The threads of the ikcd}
+
+\textbf{The kernel request collector} is the main thread. It waits for \code{SIGUSR2},
+then asks the kernel for pending requests until there are none: for each it fetches the
+type (\code{DKM\_GET\_REQ}), prepares buffers and fetches the arguments
+(\code{DKM\_GET\_ARGS}). A \code{MAP\_REQ} it answers itself by asking the csd. Everything
+else goes on the queue of an outgoing worker. Signals of the same kind are not counted,
+so one signal may stand for several requests; that is why the collector asks until the
+kernel has nothing left, and why it also looks once a second without being signalled.
+
+\textbf{An outgoing request worker} takes a request from its queue, gives it the next
+sequence number, sends it and starts a timer of \resIkcTimeout{}\,s. If the timer expires
+it sends the request again: up to \resIkcAttempts{} times in all for the creation of a
+process, which may simply fail, and up to \resIkcAttemptsRunning{} times for a request
+about a process that already runs, where giving up would leave one side waiting forever.
+Then it tells the kernel what happened, if the kernel is waiting to know
+(\code{DKM\_PUT\_RESP}).
+
+\textbf{The incoming request collector} receives datagrams on port 7876, checks version
+and type, turns the packet into a request and puts it on the pending\_in queue.
+
+\textbf{An incoming request worker} takes a request from that queue, checks it against
+the backlog list, carries it out and sends the response.
+
+The optimisation sketched in 1999, letting the workers fetch from the kernel and the
+socket directly and doing away with collectors and queues, is not implemented now
+either.
+
+\subsubsection{The backlog list}\label{sec:backlog}
+
+UDP may lose a request or its response. The sender cannot tell which, and repeats the
+request. Without precautions the receiver would then carry it out a second time. The 1999
+report gives the example of a \code{read()} of one byte: the repeated request would
+return the next byte, not the one that was lost. With stage three that example is no
+longer hypothetical.
+
+Every request carries a 32-bit request number:
+
+\begin{center}
+\pktrow{0.9}{\pbox{20}{host id: low 16 bits of the address}\pbox{10}{thread id: 6 bits}\pbox{12}{sequence: 10 bits}}
+\end{center}
+
+The backlog list keeps the last request of every sending thread together with its
+response. A request whose sequence number equals that of the list entry is a repetition:
+the stored response is sent again and nothing is executed. A request with a new sequence
+number replaces the entry.
+
+Two holes in this scheme were closed. In 1999 a request entered the list after it had
+been carried out; a repetition that arrived while the first copy was still being worked
+on was not recognised and ran in parallel. Now a request enters the list before work on
+it begins, and a repetition of a request in progress is dropped. And a request whose
+sequence number is \emph{behind} that of the list entry, a copy that was delayed rather
+than lost, used to be taken for a new one; it is now discarded. What remains is the
+limit inherent in the scheme: the memory is one request deep per sending thread.
+
+\subsubsection{Creating a process for another node}
+
+In the 1999 sources the function that creates a process for a remote node consists of
+the statement \code{request->r\_pid = 76}. It is now done as follows.
+
+On \code{PROC\_CREAT\_REQ} the ikcd forks. The child does not start the program. It waits
+on a pipe; its pid is the response. The origin ikcd passes the pid to its kernel. Only if
+the kernel still wants it, because the task that asked has not given up in the meantime,
+does the ikcd send \code{PROC\_GO\_REQ} with ``go''. Otherwise it sends ``drop'' and the
+child exits. A child that hears nothing for \resGoTimeout{} seconds is dropped as well.
+
+The two steps make sure that a program never runs twice. With one step, a response lost
+on the way back would leave the origin node believing that the creation failed, so it
+would run the program locally, while the remote node was running it too.
+
+A child that is told to go prepares itself and then replaces itself with the program:
+
+\begin{enumerate}
+\item It closes all files and starts a session of its own.
+\item It enters a UTS namespace of its own and sets the host name there to the name of
+  the origin node, so the program sees the name it would have seen at home.
+\item It sets the file creation mask, the scheduling priority, the ignored and the
+  blocked signals to what they were in the process on the origin node.
+\item It calls \code{dkmctl(DKM\_SET\_DISTRIBUTED)}. The kernel marks it as a distributed
+  task and gives it a remote file for every file that will be open in the shadow task.
+\item It takes on the user and group of the original process.
+\item It calls \code{execve()} with the path, arguments and environment it was sent.
+\end{enumerate}
+
+If \code{execve()} fails, the child writes a message to its standard error, which by then
+is a remote file, so the message appears on the terminal of the origin node, and exits
+with status 126 or 127 like a shell would.
+
+The ikcd does not wait for these children. Their kernel reports their exit
+(\code{EXIT\_REQ}), and that report is what reaches the origin node.
+
+\subsection{Distributed processes}\label{sec:stage3}
+
+\subsubsection{Starting point}
+
+Seen from inside the kernel, a process is a task: a structure that owns an address
+space, open files, credentials, signal handlers and a place among its relatives. Seen
+from outside it is the pid, the entry in \code{ps}, the thing a shell waits for and a
+terminal sends signals to. DKM separates the two views. The outside view stays on the
+origin node; the task that computes is on the remote node.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[node distance=8mm and 10mm]
+  \node[box, node1, minimum width=46mm, minimum height=42mm, label={[font=\small\bfseries]above:origin node}] (on) {};
+  \node[box, node2, minimum width=46mm, minimum height=42mm, right=56mm of on, label={[font=\small\bfseries]above:remote node}] (rn) {};
+  \node[box, anchor=north, minimum width=40mm] (sh) at ($(on.north)+(0,-4mm)$) {\textbf{shadow task}\\\scriptsize pid 57, no program};
+  \node[box, anchor=north, minimum width=40mm] (di) at ($(rn.north)+(0,-4mm)$) {\textbf{distributed task}\\\scriptsize pid 49, runs \code{mandel}};
+  \node[lbl, below=2mm of sh, text=ink] (shf) {terminal, files, cwd,\\parent, process group};
+  \node[lbl, below=2mm of di, text=ink] (dif) {address space, CPU time,\\remote files 0, 1, 2};
+  \node[thread, anchor=south, font=\scriptsize] (ia) at ($(on.south)+(0,3mm)$) {ikcd};
+  \node[thread, anchor=south, font=\scriptsize] (ib) at ($(rn.south)+(0,3mm)$) {ikcd};
+  \draw[msg, nodeB] ($(di.west)+(0,2mm)$) -- node[lbl,above]{operations: read, write, open \dots} ($(sh.east)+(0,2mm)$);
+  \draw[msg, nodeA] ($(sh.east)+(0,-2mm)$) -- node[lbl,below]{results, signals} ($(di.west)+(0,-2mm)$);
+  \draw[msg, nodeB] ($(dif.west)+(0,-4mm)$) -- node[lbl,below]{exit status} ($(shf.east)+(0,-4mm)$);
+  \draw[densely dotted, thick] (ia) -- node[lbl,below]{UDP 7876} (ib);
+\end{tikzpicture}
+\caption{Shadow task and distributed task. The arrows are logical; every message goes
+through both ikcd's}\label{fig:shadow}
+\end{figure}
+
+\subsubsection{The shadow task}\label{sec:shadowconcept}
+
+The 1999 report says of the shadow task that it executes no program, has no binary
+loaded, must not use the processor, and yet must be able to react to signals and other
+events. All of that is the case:
+
+\begin{itemize}
+\item The task that called \code{execve()} becomes the shadow task. It keeps its pid, its
+  parent, its session and process group, its controlling terminal, its working directory
+  and its open files.
+\item Its old program is gone, as after any \code{execve()}, but no new one is loaded.
+  Its address space holds the argument strings, so that \code{ps} shows the command line,
+  and one small scratch area.
+\item It never returns to user mode. It sleeps in the kernel until there is something to
+  do, so it costs no processor time and needs no special treatment by the scheduler.
+\item When the distributed task wants something done on the origin node, the shadow task
+  does it, as itself: with its own file descriptors, credentials and working directory.
+  That is what makes a relative path, a redirection set up by the shell, or the terminal
+  mean the right thing.
+\item A signal sent to it is passed on to the distributed task.
+\item When the distributed task exits, the shadow task exits with the same status, and
+  its parent finds what it would have found had the program run at home.
+\end{itemize}
+
+\subsubsection{The distributed task}
+
+The distributed task is an ordinary process on the remote node with three differences.
+Its \code{execve()} calls are not offered to the arbiter again. The files it inherited
+are remote files. And when it opens a file, the file is opened on the origin node unless
+the path is one of a short list that makes sense only locally (\code{/proc}, \code{/sys},
+\code{/dev/null} and its relatives, the shared library directories).
+
+\subsubsection{Access to resources}
+
+The 1999 report walks through a distributed task opening and reading a file. The same
+walk, as implemented:
+
+\begin{enumerate}
+\item The distributed task calls \code{open("data.txt", O\_RDONLY)}.
+\item Its kernel sees that the task is distributed and the path is not a local one. It
+  issues a \code{SYSCALL\_REQ} with the operation \emph{open}, the path and the flags, and
+  puts the task to sleep.
+\item Through both ikcd's the request reaches the kernel of the origin node, which queues
+  it for the shadow task and wakes it.
+\item The shadow task opens \code{data.txt}, relative to its own working directory, and
+  gets file descriptor 5 in its own table.
+\item The result, 5, travels back as a \code{SYSCALL\_RET\_REQ}.
+\item The remote kernel creates a remote file that remembers ``descriptor 5 of the shadow
+  task'' and returns a descriptor for it to the program.
+\item The program calls \code{read()} on that descriptor. The remote file turns the call
+  into a \code{SYSCALL\_REQ} with the operation \emph{read}, descriptor 5 and the number
+  of bytes.
+\item The shadow task reads from its descriptor 5. The bytes travel back with the result
+  and are copied into the program's buffer.
+\item When the program closes the descriptor, or exits, the shadow task's descriptor is
+  closed too.
+\end{enumerate}
+
+The program's standard input, output and error need no \code{open()}: they are remote
+files from the start, one for each descriptor that was open in the process on the origin
+node when it called \code{execve()}.
+
+\subsubsection{Generalisation}
+
+The 1999 report argues that this is more than NFS because the same mechanism reaches
+things that are not files on a disk, and takes the terminal as its example. That is where
+the implementation is most visible. A remote file forwards the terminal's control
+operations as well, a fixed list of them, so a distributed program can ask whether its
+output is a terminal, how wide it is, and switch it to raw mode. It forwards
+\code{lseek()}. And because pipes and redirections are set up by the shell before
+\code{execve()}, they are simply files of the shadow task and need nothing special.
+
+Signals work as the report's \code{kill()} example describes, with one correction. There
+the origin kernel notices that the target of a signal is a shadow task and redirects the
+call. Here the signal is delivered to the shadow task like to any process, and it is the
+shadow task that passes it on. The effect is the same for every way a signal can arise:
+\code{kill}, Ctrl-C on the terminal, a hang-up, a timer of the parent.
+
+\subsubsection{Optimisation}
+
+Not every access has to go home. The report names shared libraries, which the arbiter
+has already checked to be present on the remote node. They are in the list of local
+paths. The program file itself is also taken from the remote node; the csd checks that
+it is there.
+
+\subsubsection{Affected system calls}
+
+Table~\ref{tab:syscalls} goes through the list of the 1999 report.
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{45mm}p{104mm}@{}}
+\toprule
+1999 list & State in this implementation \\
+\midrule
+\code{execve()} & Decides on the origin node; the remote side loads the program and marks the task as distributed. \\
+\code{open()}, \code{read()}, \code{write()}, \code{close()} & Forwarded to the shadow task, also \code{lseek()} and terminal \code{ioctl()}s. \\
+\code{exit()} & The exit of the distributed task ends the shadow task with the same status. \\
+\code{kill()} & A signal to the shadow task reaches the distributed task. \\
+\code{fork()}, \code{clone()} & The child is created on the remote node and shares the files of its parent. It has no shadow task of its own. \\
+\code{getuid()} and relatives & The process runs with the user and group it had on the origin node; no call is forwarded. \\
+\code{gethostname()}, \code{uname()} & Report the name of the origin node, by way of a UTS namespace. \\
+\code{getpid()} & Not changed: returns the pid on the remote node. \\
+\code{access()}, \code{chmod()}, \code{stat()} \dots & Not forwarded. They see the file system of the remote node. \\
+\code{time()}, \code{reboot()}, \code{syslog()}, \code{sysctl()}, \code{mount()} & Not forwarded. \\
+\bottomrule
+\end{tabular}
+\caption{The system calls the 1999 report lists as affected, and what became of them}\label{tab:syscalls}
+\end{table}
+
+The report says it is not the goal to modify every system call just so that every
+program can be distributed, and that a program which needs a call that is hard to
+forward should rather stay at home. That is the position taken here. Which programs are
+candidates is decided by registration: only the programs listed in \code{reg\_apps.rc}
+are ever sent away.
