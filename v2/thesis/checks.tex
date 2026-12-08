@@ -31,6 +31,8 @@ T5 & passed & SIGTERM to the shadow task ends the distributed process (status 14
 T5 & passed & SIGKILL to the shadow task takes the distributed process with it \\
 T5 & passed & terminal input reaches the distributed process; Ctrl-D ends it \\
 T5 & passed & Ctrl-C on the terminal interrupts the distributed process \\
+T5 & passed & a full-screen program draws through the shadow task (matrix, 2 s) \\
+T5 & passed & a forwarded signal runs the program's handler on the remote node (clean exit) \\
 T5 & passed & no request and no shadow task left behind \\
 T6 & passed & 20 \% loss: 10 distributed runs, each with the right status (10/10) \\
 T6 & passed & 20 \% loss: no output duplicated or lost \\

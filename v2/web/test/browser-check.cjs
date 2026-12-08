@@ -73,6 +73,10 @@ function check(name, ok, detail) {
         () => Array.from(document.querySelectorAll("#pktflow .pf .fn")).map(e => e.textContent));
     check("the packet flow shows the requests field by field",
           ["ver", "type", "req id", "o_pid"].every(f => fields.includes(f)), JSON.stringify(fields));
+    const rates = await page.evaluate(
+        () => Array.from(document.querySelectorAll("#wire .rate")).map(e => e.textContent));
+    check("every cable shows its packets per second", rates.length === 6 && rates.every(r => /^\d+(\.\d)? packets\/s/.test(r)),
+          JSON.stringify(rates));
     const badges = await page.evaluate(
         () => Array.from(document.querySelectorAll("#queues .badge")).map(e => e.textContent));
     check("each node shows the state of its queues", badges.length === 5 && badges.every(b => !/no report/.test(b)),
@@ -93,19 +97,59 @@ function check(name, ok, detail) {
     await crash.click();
     const states = () => page.evaluate(() => Array.from(document.querySelectorAll(".node-state")).map(e => e.textContent));
     check("a crashed node is shown as crashed", (await states())[4] === "crashed", JSON.stringify(await states()));
-    await new Promise(r => setTimeout(r, 19000));
     await page.select("#placement", "");
-    await page.click('button[data-cmd="csm node1 tree .alive"]');
-    const gone = await page.waitForFunction(
-        () => { const t = document.querySelector(".term .xterm-rows").innerText;
-                const i = t.lastIndexOf("tree .alive"); return i >= 0 && /node4/.test(t.slice(i)) && !/node5/.test(t.slice(i)); },
-        { timeout: 20000 }).then(() => true, () => false);
+    // the csd's drop it after ten seconds of silence, at their next update: ask until it is gone
+    let gone = false;
+    for (let tries = 0; tries < 12 && !gone; tries++) {
+        await new Promise(r => setTimeout(r, 4000));
+        await page.click(".term");
+        await page.keyboard.type("echo LIVE=$(csm node1 ls .alive)=\n");
+        await new Promise(r => setTimeout(r, 1500));
+        gone = await page.evaluate(() => {
+            const all = document.querySelector(".term .xterm-rows").innerText.match(/LIVE=[^=$]*=/g) || [];
+            const last = all.length ? all[all.length - 1] : "";
+            return /node4/.test(last) && !/node5/.test(last);
+        });
+    }
     check("the other nodes drop it from their list of live nodes", gone);
     await crash.click();
     const back = await page.waitForFunction(
         () => Array.from(document.querySelectorAll(".node-state"))[4].textContent === "up",
         { timeout: 90000 }).then(() => true, () => false);
     check("restarted, it boots and is up again", back);
+
+    // the screen saver, pinned to another node
+    await page.select("#placement", "node2");
+    await new Promise(r => setTimeout(r, 2500));
+    await page.click('button[data-cmd^="matrix"]');
+    const saver = await page.waitForFunction(
+        () => /matrix: pid \d+ on node2 \(distributed from node1\)/.test(document.querySelector(".term .xterm-rows").innerText),
+        { timeout: 30000 }).then(() => true, () => false);
+    check("matrix draws on node1's terminal while it runs on node2", saver);
+    await new Promise(r => setTimeout(r, 4000));
+    await page.screenshot({ path: SHOT.replace(/\.png$/, "-matrix.png") });
+    await page.click("button[data-key]");
+    const ended = await page.waitForFunction(
+        () => !/matrix: pid/.test(document.querySelector(".term .xterm-rows").innerText),
+        { timeout: 15000 }).then(() => true, () => false);
+    check("Ctrl-C ends it and its handler clears the screen", ended);
+    await page.select("#placement", "");
+    await new Promise(r => setTimeout(r, 2000));
+
+    // the endless loop, started on node3
+    await page.select("#target", "3");
+    await page.click('button[data-cmd^="while true"]');
+    const loop = await page.waitForFunction(
+        () => Array.from(document.querySelectorAll("#log tr")).filter(
+            tr => tr.children[3].textContent === "PROC_CREAT_REQ" && /node3/.test(tr.children[1].textContent)).length >= 2,
+        { timeout: 60000 }).then(() => true, () => false);
+    check("the loop of whereami | dcat on node3 keeps sending processes to other nodes", loop);
+    await page.click("button[data-key]");
+    await new Promise(r => setTimeout(r, 3000));
+    const quiet = await page.evaluate(() => document.querySelectorAll("#log tr").length);
+    await new Promise(r => setTimeout(r, 4000));
+    check("stop (Ctrl-C) ends it", await page.evaluate(() => document.querySelectorAll("#log tr").length) === quiet);
+    await page.select("#target", "1");
 
     const sticky = await page.evaluate(() => {
         window.scrollTo(0, 900);

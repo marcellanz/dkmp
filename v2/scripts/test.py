@@ -239,6 +239,15 @@ def t5_transparency():
     _, out2 = sh(2, "pidof mandel; echo left=$?")
     check("T5", "Ctrl-C on the terminal interrupts the distributed process",
           "^C" in out and "left=1" in out2, out + out2)
+    _, out = sh(1, "matrix -t 2 -r 10 > /tmp/saver.out; echo rc=$?; wc -c < /tmp/saver.out")
+    m = re.search(r"rc=0\s+(\d+)", out)
+    _, out2 = sh(1, "grep -c 'on node2 (distributed from node1)' /tmp/saver.out")
+    check("T5", "a full-screen program draws through the shadow task (matrix, 2 s)",
+          m and int(m.group(1)) > 2000 and out2.strip() == "1", out + out2)
+    _, out = sh(1, "matrix -r 10 > /tmp/saver.out & sleep 2; kill -INT $!; wait $!; echo rc=$?; "
+                   "tail -c 6 /tmp/saver.out | hexdump -C | head -1")
+    check("T5", "a forwarded signal runs the program's handler on the remote node (clean exit)",
+          "rc=0" in out and "3f 32 35 68" in out, out)
     _, out = sh(1, "grep -e pending -e shadow: /proc/dkm")
     check("T5", "no request and no shadow task left behind",
           re.search(r"requests_pending:\s+0", out) and "shadow:" not in out, out)

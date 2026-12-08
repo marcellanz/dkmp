@@ -27,8 +27,8 @@ node1 # mandel                         node2
   exits with the same status   <-----  exit status
 ```
 
-Three programs in the guest are registered for distribution (`/etc/dkm/reg_apps.rc`):
-`whereami`, `mandel`, `dcat`. Everything else runs where it is started.
+Four programs in the guest are registered for distribution (`/etc/dkm/reg_apps.rc`):
+`whereami`, `mandel`, `matrix` (a screen saver of falling symbols) and `dcat`. Everything else runs where it is started.
 
 ## Layout
 
@@ -39,7 +39,7 @@ Three programs in the guest are registered for distribution (`/etc/dkm/reg_apps.
 | `csd/` | capability and system information daemon (database, protocol, collector, arbiter) |
 | `ikcd/` | inter kernel communication daemon |
 | `csm/` | command line client for the csd database |
-| `demo/` | `whereami`, `mandel`, `dcat`, `burn`, `dkmtest` |
+| `demo/` | `whereami`, `mandel`, `matrix`, `dcat`, `burn`, `dkmtest` |
 | `rootfs/` | `init` and the lists the initramfs is built from |
 | `scripts/` | `setup.sh`, `build.sh`, `vhub.py`, `cluster.py`, `test.py`, `web-check.sh`, `export-patch.sh`, `results2tex.py` |
 | `web/` | browser demo, vendored emulator, `images/` (bzImage + initramfs) |
@@ -92,7 +92,7 @@ scripts/cluster.py down
 scripts/test.py                       # the function tests (about 5 minutes)
 ```
 
-`test.py` runs 40 checks in seven groups: discovery, capabilities, the kernel-ikcd
+`test.py` runs 42 checks in seven groups: discovery, capabilities, the kernel-ikcd
 interface, distribution by load, transparency (files, pipes, terminal, signals, exit
 status), 20 % packet loss, and throughput. The thesis lists them with their results.
 
@@ -113,6 +113,7 @@ cat /proc/dkm                 # ikcd, counters, shadow tasks
 whereami                      # where does it run?
 burn 30 & sleep 6; whereami   # a loaded node sends it away
 mandel -r 50                  # then Ctrl-C
+matrix                        # falling symbols, computed elsewhere; Ctrl-C ends it
 echo hello | dcat             # stdin and stdout cross the network
 csm node1 tree .alive         # what node1 knows about the others
 csm node1 set .config.force_node node2   # pin placement (del to undo)
@@ -145,6 +146,8 @@ their network cards through `dkm-hub.js` and decodes the DKM packets that pass
 - one packet at a time, field by field, in the layout of the packet figures in the thesis;
   click a line in the list of messages to look at that packet;
 - a list of every request between the kernels;
+- controls that type commands into the console of the node chosen under "on", among them
+  an endless `while true; do whereami | dcat; done` and a button that sends Ctrl-C;
 - a crash button per node: the machine stops dead and its cable with it. The other nodes
   notice only by its silence, and anything they had running there hangs, which is the
   missing failure detection listed under Limits. Restart is a cold boot.

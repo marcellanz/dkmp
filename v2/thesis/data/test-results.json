@@ -4,25 +4,25 @@
       "test": "T1",
       "name": "node1 sees all three nodes alive",
       "ok": true,
-      "detail": "node2 node3 node1\n"
+      "detail": "node3 node1 node2\n"
     },
     {
       "test": "T1",
       "name": "node2 sees all three nodes alive",
       "ok": true,
-      "detail": "node2 node3 node1\n"
+      "detail": "node3 node1 node2\n"
     },
     {
       "test": "T1",
       "name": "node3 sees all three nodes alive",
       "ok": true,
-      "detail": "node2 node3 node1\n"
+      "detail": "node3 node1 node2\n"
     },
     {
       "test": "T1",
       "name": "node1 holds load and memory values of node2 and node3",
       "ok": true,
-      "detail": ".node.node2.cpu.nrcpu=1\n.node.node2.load.active=0\n.node.node2.load.avg1=0.00\n.node.node2.load.avg5=0.00\n.node.node2.load.avg15=0.00\n.node.node2.mem.free=58556416\n.node.node2.mem.used=3305472\n.node.node2.mem.total=61861888\n.node.node3.cpu.nrcpu=1\n.node.node3.load.active=0\n.node.node3.load.avg1=0.00\n.node.node3.load.avg5=0.00\n.node.node3.load.avg15=0.00\n.node.node3.mem.free=58454016\n.node.node3.mem.used=3407872\n.node.node3.mem.total=61861888\n"
+      "detail": ".node.node2.cpu.nrcpu=1\n.node.node2.load.active=0\n.node.node2.load.avg1=0.00\n.node.node2.load.avg5=0.00\n.node.node2.load.avg15=0.00\n.node.node2.mem.free=58392576\n.node.node2.mem.used=3469312\n.node.node2.mem.total=61861888\n.node.node3.cpu.nrcpu=1\n.node.node3.load.active=0\n.node.node3.load.avg1=0.00\n.node.node3.load.avg5=0.00\n.node.node3.load.avg15=0.00\n.node.node3.mem.free=58388480\n.node.node3.mem.used=3473408\n.node.node3.mem.total=61861888\n"
     },
     {
       "test": "T1",
@@ -40,7 +40,7 @@
       "test": "T2",
       "name": "registered application is executable on all nodes",
       "ok": true,
-      "detail": "node2 node3 node1\n"
+      "detail": "node3 node1 node2\n"
     },
     {
       "test": "T2",
@@ -52,7 +52,7 @@
       "test": "T2",
       "name": "node without the binary drops out of capnodes",
       "ok": true,
-      "detail": "node2 node1\n"
+      "detail": "node1 node2\n"
     },
     {
       "test": "T2",
@@ -70,19 +70,19 @@
       "test": "T3",
       "name": "kii round trip GET_REQ / GET_ARGS / PUT_RESP",
       "ok": true,
-      "detail": "dkm: ikcd registered, pid 72\nchild: exec done\ndkmtest: GET_REQ  pid 73 req 1 id 4\ndkmtest: GET_ARGS app \"/bin/echo\"\ndkmtest: PUT_RESP node \"node3\"\ndkmtest: round trip 4.0 ms\ndkmtest: GET_REQ again -> 1, req -1 (1 = nothing pending)\ndkmtest: child pid 73 (asked as pid 73) exit status 0, 0.115 s\n"
+      "detail": "dkm: ikcd registered, pid 72\nchild: exec done\ndkmtest: GET_REQ  pid 73 req 1 id 5\ndkmtest: GET_ARGS app \"/bin/echo\"\ndkmtest: PUT_RESP node \"node3\"\ndkmtest: round trip 4.3 ms\ndkmtest: GET_REQ again -> 1, req -1 (1 = nothing pending)\ndkmtest: child pid 73 (asked as pid 73) exit status 0, 0.113 s\n"
     },
     {
       "test": "T3",
       "name": "unanswered request: exec falls back to local after the timeout",
       "ok": true,
-      "detail": "dkm: ikcd registered, pid 74\nchild: exec done\ndkmtest: child done after 2.01 s without an answer, status 0\n"
+      "detail": "dkm: ikcd registered, pid 74\nchild: exec done\ndkmtest: child done after 2.02 s without an answer, status 0\n"
     },
     {
       "test": "T3",
       "name": "remote creation that nobody performs falls back to local",
       "ok": true,
-      "detail": "dkm: ikcd registered, pid 76\nchild: exec done\ndkmtest: GET_REQ  pid 77 req 1 id 6\ndkmtest: GET_ARGS app \"/bin/echo\"\ndkmtest: PUT_RESP node \"node9\"\ndkmtest: round trip 1.8 ms\ndkmtest: GET_REQ again -> 0, req 10 (1 = nothing pending)\ndkmtest: child pid 77 (asked as pid 77) exit status 0, 6.306 s\n"
+      "detail": "dkm: ikcd registered, pid 76\nchild: exec done\ndkmtest: GET_REQ  pid 77 req 1 id 7\ndkmtest: GET_ARGS app \"/bin/echo\"\ndkmtest: PUT_RESP node \"node9\"\ndkmtest: round trip 2.0 ms\ndkmtest: GET_REQ again -> 0, req 10 (1 = nothing pending)\ndkmtest: child pid 77 (asked as pid 77) exit status 0, 6.304 s\n"
     },
     {
       "test": "T3",
@@ -166,7 +166,7 @@
       "test": "T5",
       "name": "256 KiB read and written through the shadow task unchanged",
       "ok": true,
-      "detail": "3e680f307c50acbf00525a8172e459d6  -\n3e680f307c50acbf00525a8172e459d6  -\n"
+      "detail": "ae2be809c098e48e218804c328d2d481  -\nae2be809c098e48e218804c328d2d481  -\n"
     },
     {
       "test": "T5",
@@ -178,7 +178,7 @@
       "test": "T5",
       "name": "SIGKILL to the shadow task takes the distributed process with it",
       "ok": true,
-      "detail": "whereami: running on node2 as pid 58, distributed from node1 (pid 99 there); hostname says node1, stdout is a terminal\nrc=137\nleft=1\n"
+      "detail": "whereami: running on node2 as pid 58, distributed from node1 (pid 99 there); hostname says node1, stdout is a terminal\nKilled\nrc=137\nleft=1\n"
     },
     {
       "test": "T5",
@@ -191,6 +191,18 @@
       "name": "Ctrl-C on the terminal interrupts the distributed process",
       "ok": true,
       "detail": "mandel -q -i 100000 -r 1000; echo rc=$?\n^C\n/tmp # \u001b[6nleft=1\n"
+    },
+    {
+      "test": "T5",
+      "name": "a full-screen program draws through the shadow task (matrix, 2 s)",
+      "ok": true,
+      "detail": "rc=0\n7953\n1\n"
+    },
+    {
+      "test": "T5",
+      "name": "a forwarded signal runs the program's handler on the remote node (clean exit)",
+      "ok": true,
+      "detail": "rc=0\n00000000  1b 5b 3f 32 35 68                                 |.[?25h|\n"
     },
     {
       "test": "T5",
@@ -226,13 +238,13 @@
       "test": "T7",
       "name": "distributed by load: 6 jobs finished with the same result",
       "ok": true,
-      "detail": "mandel: pid 96 on node3 (distributed from node1), checksum 5189015, 34.31 s\nmandel: pid 94 on node2 (distributed from node1), checksum 5189015, 34.60 s\nmandel: pid 167 on node1 (local), checksum 5189015, 34.01 s\nmandel: pid 168 on node1 (local), checksum 5189015, 34.03 s\nmandel: pid 95 on node2 (distributed from node1), checksum 5189015, 34.58 s\nmandel: pid 97 on node3 (distributed from node1), checksum 5189015, 36.90 s\n"
+      "detail": "mandel: pid 96 on node2 (distributed from node1), checksum 5189015, 35.17 s\nmandel: pid 96 on node3 (distributed from node1), checksum 5189015, 34.94 s\nmandel: pid 175 on node1 (local), checksum 5189015, 35.11 s\nmandel: pid 176 on node1 (local), checksum 5189015, 35.11 s\nmandel: pid 97 on node2 (distributed from node1), checksum 5189015, 35.18 s\nmandel: pid 97 on node3 (distributed from node1), checksum 5189015, 34.93 s\n"
     },
     {
       "test": "T7",
       "name": "all on node1: 6 jobs finished with the same result",
       "ok": true,
-      "detail": "mandel: pid 173 on node1 (local), checksum 5189015, 100.86 s\nmandel: pid 174 on node1 (local), checksum 5189015, 100.81 s\nmandel: pid 175 on node1 (local), checksum 5189015, 100.87 s\nmandel: pid 176 on node1 (local), checksum 5189015, 100.81 s\nmandel: pid 177 on node1 (local), checksum 5189015, 100.80 s\nmandel: pid 178 on node1 (local), checksum 5189015, 100.80 s\n"
+      "detail": "mandel: pid 181 on node1 (local), checksum 5189015, 103.83 s\nmandel: pid 182 on node1 (local), checksum 5189015, 103.84 s\nmandel: pid 183 on node1 (local), checksum 5189015, 103.85 s\nmandel: pid 184 on node1 (local), checksum 5189015, 103.85 s\nmandel: pid 185 on node1 (local), checksum 5189015, 103.81 s\nmandel: pid 186 on node1 (local), checksum 5189015, 103.80 s\n"
     },
     {
       "test": "T7",
@@ -251,39 +263,39 @@
       "unit": "bytes"
     },
     "initramfs_size": {
-      "value": 959520,
+      "value": 993204,
       "unit": "bytes"
     },
     "local_exec_without_ikcd": {
-      "value": 7.4,
+      "value": 6.7,
       "unit": "ms per process"
     },
     "kii_map_round_trip": {
-      "value": 4.0,
+      "value": 4.3,
       "unit": "ms"
     },
     "forwarded_io_256KiB": {
-      "value": 0.25,
+      "value": 0.6,
       "unit": "s"
     },
     "distributed_exec": {
-      "value": 22.4,
+      "value": 24.1,
       "unit": "ms per process"
     },
     "local_exec_with_map_request": {
-      "value": 11.1,
+      "value": 12.9,
       "unit": "ms per process"
     },
     "loss_test_duration": {
-      "value": 45.6,
+      "value": 43.6,
       "unit": "s"
     },
     "frames_dropped_by_hub": {
-      "value": 57,
+      "value": 55,
       "unit": "frames"
     },
     "six_jobs_three_nodes": {
-      "value": 37.1,
+      "value": 35.4,
       "unit": "s"
     },
     "placement": {
@@ -291,11 +303,11 @@
       "unit": "jobs"
     },
     "six_jobs_one_node": {
-      "value": 101.0,
+      "value": 104.0,
       "unit": "s"
     },
     "speedup": {
-      "value": 2.72,
+      "value": 2.94,
       "unit": "x"
     }
   }

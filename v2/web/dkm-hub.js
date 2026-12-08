@@ -315,7 +315,7 @@
     }
 
     Hub.prototype.attach = function (emulator, name) {
-        var hub = this, port = { emulator: emulator, name: name };
+        var hub = this, port = { emulator: emulator, name: name, sent: 0 };
         this.ports.push(port);
         emulator.add_listener("net0-send", function (frame) {
             hub.forward(port, frame);
@@ -374,6 +374,7 @@
         if (from.down) return;       /* a crashed machine says nothing */
         pkt = decode(frame);
         this.frames++;
+        from.sent++;                 /* frames this machine has put on its cable */
         if (pkt) {
             pkt.lost = pkt.proto === "ikc" && this.drop_percent > 0 &&
                 Math.random() * 100 < this.drop_percent;

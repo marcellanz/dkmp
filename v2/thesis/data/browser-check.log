@@ -1,14 +1,19 @@
-ok   five nodes boot in the page (5.0 s)
+ok   five nodes boot in the page (4.9 s)
 ok   every node card shows a load value from a hello packet
 ok   the message log shows the life of a distributed process
 ok   node1's terminal shows the output of the program that ran on node2
 ok   the packet flow shows the requests field by field
+ok   every cable shows its packets per second
 ok   each node shows the state of its queues
 ok   heavy I/O with packet loss shows up as congestion
 ok   a crashed node is shown as crashed
-FAIL the other nodes drop it from their list of live nodes
+ok   the other nodes drop it from their list of live nodes
 ok   restarted, it boots and is up again
+ok   matrix draws on node1's terminal while it runs on node2
+ok   Ctrl-C ends it and its handler clears the screen
+ok   the loop of whereami | dcat on node3 keeps sending processes to other nodes
+ok   stop (Ctrl-C) ends it
 ok   the controls stay at the top when the page is scrolled
 ok   no script errors on the page
 
-1 check(s) failed; screenshot: /Users/mlanz/Documents/marcellanz/dkmp/dkmp/v2/web/screenshot.png
+all checks passed; screenshot: /Users/mlanz/Documents/marcellanz/dkmp/dkmp/v2/web/screenshot.png

@@ -126,7 +126,7 @@
         var name = "node" + i;
         var colour = "var(--node-" + i + ")";
         var node = { id: i, name: name, colour: colour, ready: false, last_hello: 0, pending: [],
-                     stats: null };
+                     stats: null, sent_total: 0 };
 
         var card = el("div", { "class": "card", style: "--c:" + colour });
         var head = el("div", { "class": "node-name" });
@@ -205,6 +205,7 @@
     function crash_or_restart(node) {
         if (!node.down) {
             node.down = true;
+            node.sent_total += node.port.sent;
             hub.detach(node.port);
             node.emu.destroy();
             node.ready = false;
@@ -310,6 +311,7 @@
     var HUB = { x: 450, y: 118 };
     var dots = [];
     var hub_label = null, hub_label_time = 0;
+    var rate_labels = [], rate_total = null;
 
     function node_xy(i) {
         return { x: 90 + (i - 1) * 180, y: 46 };
@@ -321,6 +323,16 @@
             wire.appendChild(svg("path", { "class": "cable",
                 d: "M" + p.x + " " + p.y + " L" + HUB.x + " " + (HUB.y - 12) }));
         }
+        /* next to each cable: what that node sends, in packets per second */
+        for (i = 1; i <= NODES; i++) {
+            p = node_xy(i);
+            rate_labels.push(svg("text", { x: p.x + (i <= (NODES + 1) / 2 ? -8 : 8), y: p.y + 16,
+                                           "text-anchor": i <= (NODES + 1) / 2 ? "end" : "start",
+                                           "class": "dim rate" }, ""));
+            wire.appendChild(rate_labels[i - 1]);
+        }
+        rate_total = svg("text", { x: HUB.x - 44, y: HUB.y + 6, "text-anchor": "end", "class": "dim rate" }, "");
+        wire.appendChild(rate_total);
         for (i = 1; i <= NODES; i++) {
             p = node_xy(i);
             wire.appendChild(svg("rect", { "class": "box", x: p.x - 52, y: p.y - 34, width: 104,
@@ -550,30 +562,39 @@
     });
 
     /*
-     * Controls: they type into node1's console, so nothing happens that
-     * could not be done by hand.
+     * Controls: they type into the console of the chosen node, so nothing
+     * happens that could not be done by hand.
      */
 
-    function type_on_node1(command) {
-        nodes[0].emu.serial0_send(command + "\n");
-        nodes[0].term.focus();
+    function target() {
+        return nodes[document.getElementById("target").value - 1];
+    }
+
+    function type_on_target(text) {
+        var node = target();
+        if (node.down) return;
+        node.emu.serial0_send(text);
+        node.term.focus();
     }
 
     function enable_controls() {
-        var controls = document.querySelectorAll(".controls button[data-cmd], .controls select, #lossy");
+        var controls = document.querySelectorAll(
+            ".controls button[data-cmd], .controls button[data-key], .controls select, #lossy");
         for (var i = 0; i < controls.length; i++) controls[i].disabled = false;
     }
 
     function setup_controls() {
-        var buttons = document.querySelectorAll(".controls button[data-cmd]");
+        var buttons = document.querySelectorAll(".controls button[data-cmd], .controls button[data-key]");
         for (var i = 0; i < buttons.length; i++) {
             buttons[i].addEventListener("click", function () {
-                type_on_node1(this.getAttribute("data-cmd"));
+                if (this.hasAttribute("data-key")) type_on_target("\x03");
+                else type_on_target(this.getAttribute("data-cmd") + "\n");
             });
         }
+        /* placement is a setting of the csd of the node the programs are started on */
         document.getElementById("placement").addEventListener("change", function () {
-            type_on_node1(this.value ? "csm node1 set .config.force_node " + this.value
-                                     : "csm node1 del .config.force_node");
+            type_on_target((this.value ? "csm $(hostname) set .config.force_node " + this.value
+                                       : "csm $(hostname) del .config.force_node") + "\n");
         });
         document.getElementById("flow-pause").addEventListener("click", function () {
             hold_flow(!flow_held);
@@ -581,6 +602,27 @@
         document.getElementById("lossy").addEventListener("change", function () {
             hub.drop_percent = this.checked ? 20 : 0;
         });
+    }
+
+    /*
+     * Packets per second on each cable: the Ethernet frames the node has
+     * sent, averaged over the last two seconds.
+     */
+    var rate_history = [];
+
+    function show_rates() {
+        var now = performance.now(), i, total = 0, old, rate;
+        var sample = { t: now, sent: nodes.map(function (n) { return n.sent_total + (n.down ? 0 : n.port.sent); }) };
+        rate_history.push(sample);
+        while (rate_history.length > 3) rate_history.shift();
+        old = rate_history[0];
+        if (sample === old) return;
+        for (i = 0; i < nodes.length; i++) {
+            rate = (sample.sent[i] - old.sent[i]) * 1000 / (now - old.t);
+            total += rate;
+            rate_labels[i].textContent = nodes[i].down ? "cable dead" : rate.toFixed(rate < 10 ? 1 : 0) + " packets/s";
+        }
+        rate_total.textContent = total.toFixed(total < 10 ? 1 : 0) + " packets/s in all";
     }
 
     function housekeeping() {
@@ -599,5 +641,6 @@
     setup_controls();
     setInterval(housekeeping, 500);
     setInterval(paint_flow, 200);
+    setInterval(show_rates, 1000);
     requestAnimationFrame(animate);
 })();

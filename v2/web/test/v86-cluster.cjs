@@ -123,6 +123,8 @@ function check(name, ok, detail) {
     const sums = r.out.match(/[0-9a-f]{32}/g) || [];
     check("four parallel file copies through shadow tasks arrive unchanged",
           sums.length === 5 && sums.every(s => s === sums[0]), r.out);
+    r = await sh(1, "matrix -t 2 -r 10 > /tmp/mx.out; echo rc=$?; grep -c 'on node2 (distributed from node1)' /tmp/mx.out");
+    check("matrix draws from node2 through the shadow task on node1", /rc=0\s+1/.test(r.out), r.out);
     const st = seen.stats.node1;
     check("every ikcd reports its queues (node1: " + (st ? st.sent + " sent, " + st.received + " received" : "nothing") + ")",
           Object.keys(seen.stats).length === N && st && st.out.length === 3 && st.sent > 0,

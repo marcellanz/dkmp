@@ -107,6 +107,7 @@ section { margin-top: 22px; }
 .wire svg { width: 100%; height: 150px; display: block; }
 .wire text { fill: var(--text-primary); font: 12px system-ui, sans-serif; }
 .wire .dim { fill: var(--text-secondary); }
+.wire .rate { font-size: 11px; font-variant-numeric: tabular-nums; }
 .wire .cable { stroke: var(--border); stroke-width: 2; fill: none; }
 .wire .box { fill: var(--surface-1); stroke: var(--border); stroke-width: 1.5; }
 .wire-caption { color: var(--text-secondary); font-size: 13px; margin: 6px 0 0; }
@@ -207,12 +208,24 @@ tr.lost td { color: var(--critical); }
   </div>
 
   <section class="controls" aria-label="Scenario">
-    <button data-cmd="whereami" disabled>whereami on node1</button>
-    <button data-cmd="mandel" disabled>mandel on node1</button>
-    <button data-cmd="for i in 1 2 3 4 5; do mandel -q -i 4000 -r 4 & done; wait" disabled>five jobs on node1</button>
-    <button data-cmd="burn 30 &" disabled>load node1 for 30 s</button>
-    <button data-cmd="dd if=/dev/urandom of=/tmp/io bs=1k count=128 2>/dev/null; for i in 1 2 3 4 5 6; do dcat /tmp/io >/dev/null & done; wait" disabled>heavy I/O: six file copies on node1</button>
-    <button data-cmd="csm node1 tree .alive" disabled>show node1's view of the cluster</button>
+    <label>on
+      <select id="target" disabled>
+        <option value="1">node1</option>
+        <option value="2">node2</option>
+        <option value="3">node3</option>
+        <option value="4">node4</option>
+        <option value="5">node5</option>
+      </select>
+    </label>
+    <button data-cmd="whereami" disabled>whereami</button>
+    <button data-cmd="mandel" disabled>mandel</button>
+    <button data-cmd="matrix -r 15" disabled title="a screen saver computed on another node; stop it with Ctrl-C">matrix</button>
+    <button data-cmd="for i in 1 2 3 4 5; do mandel -q -i 4000 -r 4 & done; wait" disabled>five jobs</button>
+    <button data-cmd="burn 30 &" disabled>load it for 30 s</button>
+    <button data-cmd="dd if=/dev/urandom of=/tmp/io bs=1k count=128 2>/dev/null; for i in 1 2 3 4 5 6; do dcat /tmp/io >/dev/null & done; wait" disabled>heavy I/O: six file copies</button>
+    <button data-cmd="while true; do whereami | dcat; done" disabled>loop: whereami | dcat</button>
+    <button data-key="\x03" disabled title="sends Ctrl-C to the node's console">stop (Ctrl-C)</button>
+    <button data-cmd="csm $(hostname) tree .alive" disabled>its view of the cluster</button>
     <span class="sep"></span>
     <label>placement
       <select id="placement" disabled>
@@ -252,7 +265,8 @@ tr.lost td { color: var(--critical); }
     <h2>The wire</h2>
     <svg id="wire" viewBox="0 0 900 150" role="img"
          aria-label="Packets between the nodes; the message log below lists them"></svg>
-    <p class="wire-caption">A dot is one request between two ikcd daemons, in the colour of the
+    <p class="wire-caption">The number at each cable is what that node sends, in Ethernet frames
+    per second over the last two seconds. A dot is one request between two ikcd daemons, in the colour of the
     node that sent it. Hello packets of the csd (every 2 s, to all nodes) are drawn small.
     <span id="hub-stats"></span></p>
   </section>
@@ -285,7 +299,7 @@ tr.lost td { color: var(--critical); }
   </section>
 
   <section class="lede">
-    <p>Registered for distribution: <code>whereami</code>, <code>mandel</code> and <code>dcat</code>.
+    <p>Registered for distribution: <code>whereami</code>, <code>mandel</code>, <code>matrix</code> and <code>dcat</code>.
     Everything else (<code>ls</code>, <code>ps</code>, <code>burn</code>, the shell) runs where you
     type it. Try <code>cat /proc/dkm</code>, <code>cat /proc/$$/dkm</code>,
     <code>echo hi | dcat</code>, or start <code>mandel -r 50</code> and press Ctrl-C.</p>

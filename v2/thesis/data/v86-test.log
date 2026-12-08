@@ -1,4 +1,4 @@
-ok   3 nodes boot to a shell in v86 (3.4 s)
+ok   3 nodes boot to a shell in v86 (3.6 s)
 ok   the hub decodes hello packets of all nodes
 ok   csd on node1 knows all nodes can run the program
 ok   whereami started on node1 runs on node2
@@ -8,7 +8,8 @@ ok   a signal to the shadow task ends the distributed process
 ok   mandel runs to completion
 ok   the hub saw the DKM conversation
 ok   four parallel file copies through shadow tasks arrive unchanged
-ok   every ikcd reports its queues (node1: 101 sent, 100 received)
+ok   matrix draws from node2 through the shadow task on node1
+ok   every ikcd reports its queues (node1: 178 sent, 182 received)
 ok   no request is left unanswered on the wire
 
-all checks passed, 1231 frames through the hub, 7.9 s
+all checks passed, 1308 frames through the hub, 9.7 s
