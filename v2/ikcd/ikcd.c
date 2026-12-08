@@ -32,6 +32,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <arpa/inet.h>
+
+#include "../include/cs.h"
 #include "../include/ikc.h"
 #include "ikcbl.h"
 #include "ikcc.h"
@@ -44,6 +47,12 @@ static struct ikc_queue_head ikc_qh_pending_out[IKC_NR_OUT_WORKERS];
 static struct ikc_queue_head ikc_qh_pending_in;
 static struct ikc_backlog_head ikc_backlog_lst;
 static int ikc_in_sockfd = -1;
+
+/* what the monitor reports */
+static int ikc_monitor;
+static int ikc_out_busy[IKC_NR_OUT_WORKERS];
+static int ikc_in_busy;
+static unsigned int ikc_stat_repeats, ikc_stat_out, ikc_stat_in;
 
 /*
  * Free a request and everything that hangs on it.
@@ -71,6 +80,8 @@ static int ikc_send_request(int sockfd, struct ikc_request *request,
 	*seq_nbr = (*seq_nbr + 1) & IKC_SEQ_MASK;
 	request->seq_nbr = *seq_nbr;
 	for (attempts = 0; attempts < max_attempts; attempts++) {
+		if (attempts)
+			__sync_fetch_and_add(&ikc_stat_repeats, 1);
 		if (ikcr_proceed_outgoing_request(sockfd, request, thread_id) == 0)
 			return 0;
 		ikc_log_debug("out req %d to %s: no response, attempt %u\n", request->req,
@@ -171,11 +182,14 @@ static void *ikc_out_request_worker(void *arg)
 	for (;;) {
 		/* wait until a new request is queued on the pending_out queue */
 		ikcq_wait_request(queue, &request);
+		ikc_out_busy[thread_id - 1] = 1;
+		__sync_fetch_and_add(&ikc_stat_out, 1);
 		ikc_send_request(sockfd, request, thread_id, &seq_nbr);
 		ikc_log_debug("out req %d to %s -> status %d\n", request->req,
 			      ikcr_destination(request), request->status);
 		ikc_respond_to_kernel(sockfd, request, thread_id, &seq_nbr);
 		ikc_free_request(request);
+		ikc_out_busy[thread_id - 1] = 0;
 	}
 	return NULL;
 }
@@ -225,10 +239,82 @@ static void *ikc_in_request_worker(void *arg)
 			ikc_free_request(request);
 			continue;
 		}
+		__sync_fetch_and_add(&ikc_in_busy, 1);
+		__sync_fetch_and_add(&ikc_stat_in, 1);
 		ikcr_proceed_incoming_request(request);
 		ikcr_respond_to_client(ikc_in_sockfd, request);
 		ikcbl_request_done(&ikc_backlog_lst, request);
+		__sync_fetch_and_sub(&ikc_in_busy, 1);
 	}
+	return NULL;
+}
+
+/*
+ * Thread: the monitor. Twice a second it sends one datagram with the state
+ * of the queues and workers to the multicast group of the csd:
+ *
+ *   | version | IKC_STATS | 0 (16) | node | workers (8) |
+ *   per outgoing worker: | waiting (16) | peak (16) | busy (8) |
+ *   | pending_in waiting (16) | peak (16) | busy workers (8) | workers (8) |
+ *   | repeated (32) | sent (32) | received (32) | pending in the kernel (16) |
+ */
+static void *ikc_monitor_thread(void *arg)
+{
+	struct sockaddr_in addr;
+	unsigned char buf[256], ttl = 1;
+	unsigned int v, pending;
+	int sockfd, len, peak, i, n;
+	char line[128];
+	FILE *f;
+
+#define PUT16(x) do { v = (x); buf[n++] = v >> 8; buf[n++] = v; } while (0)
+#define PUT32(x) do { v = (x); buf[n++] = v >> 24; buf[n++] = v >> 16; \
+		      buf[n++] = v >> 8; buf[n++] = v; } while (0)
+	(void)arg;
+	sockfd = socket(AF_INET, SOCK_DGRAM, 0);
+	setsockopt(sockfd, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl));
+	memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_port = htons(IKC_STATS_PORT);
+	inet_aton(CSD_MCAST_GROUP, &addr.sin_addr);
+
+	for (;;) {
+		usleep(IKC_STATS_INTERVAL_MS * 1000);
+		n = 0;
+		buf[n++] = IKC_VERSION;
+		buf[n++] = IKC_STATS;
+		PUT16(0);
+		PUT16(strlen(ikc_this_node));
+		memcpy(buf + n, ikc_this_node, strlen(ikc_this_node));
+		n += strlen(ikc_this_node);
+		buf[n++] = IKC_NR_OUT_WORKERS;
+		for (i = 0; i < IKC_NR_OUT_WORKERS; i++) {
+			ikcq_look(&ikc_qh_pending_out[i], &len, &peak);
+			PUT16(len);
+			PUT16(peak);
+			buf[n++] = ikc_out_busy[i];
+		}
+		ikcq_look(&ikc_qh_pending_in, &len, &peak);
+		PUT16(len);
+		PUT16(peak);
+		buf[n++] = ikc_in_busy;
+		buf[n++] = IKC_NR_IN_WORKERS;
+		PUT32(ikc_stat_repeats);
+		PUT32(ikc_stat_out);
+		PUT32(ikc_stat_in);
+		pending = 0;
+		f = fopen("/proc/dkm", "r");
+		if (f) {
+			while (fgets(line, sizeof(line), f))
+				if (sscanf(line, "requests_pending: %u", &pending) == 1)
+					break;
+			fclose(f);
+		}
+		PUT16(pending);
+		sendto(sockfd, buf, n, 0, (struct sockaddr *)&addr, sizeof(addr));
+	}
+#undef PUT16
+#undef PUT32
 	return NULL;
 }
 
@@ -342,6 +428,8 @@ int main(int argc, char **argv)
 			as_daemon = 1;
 		else if (!strcmp(argv[i], "-v"))
 			ikc_debug = 1;
+		else if (!strcmp(argv[i], "-m"))
+			ikc_monitor = 1;
 	}
 	if (as_daemon)
 		ikc_daemonize();
@@ -380,6 +468,9 @@ int main(int argc, char **argv)
 		pthread_create(&tid, NULL, ikc_in_request_worker, NULL);
 	for (i = 0; i < IKC_NR_OUT_WORKERS; i++)
 		pthread_create(&tid, NULL, ikc_out_request_worker, (void *)(long)(i + 1));
+
+	if (ikc_monitor)
+		pthread_create(&tid, NULL, ikc_monitor_thread, NULL);
 
 	if (dkmctl(DKM_IKCD_REG, getpid(), 0, NULL) < 0)
 		ikc_log_exit(IKC_LOG, "unable to register with the kernel: %s\n", strerror(errno));

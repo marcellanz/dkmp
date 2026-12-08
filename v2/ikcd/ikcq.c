@@ -13,6 +13,7 @@
 void ikcq_init(struct ikc_queue_head *head)
 {
 	head->queue = NULL;
+	head->len = head->peak = 0;
 	pthread_mutex_init(&head->mutex, NULL);
 	pthread_cond_init(&head->cond, NULL);
 }
@@ -34,6 +35,7 @@ static struct ikc_request *ikcq_take(struct ikc_queue_head *head)
 	}
 	req = e->req_struct;
 	free(e);
+	head->len--;
 	return req;
 }
 
@@ -58,9 +60,24 @@ int ikcq_queue_request(struct ikc_queue_head *head, struct ikc_request *req)
 		e->prev->next = e;
 		e->next->prev = e;
 	}
+	if (++head->len > head->peak)
+		head->peak = head->len;
 	pthread_cond_signal(&head->cond);
 	pthread_mutex_unlock(&head->mutex);
 	return 0;
+}
+
+/*
+ * How many requests wait, and the most that waited since this was last
+ * asked.
+ */
+void ikcq_look(struct ikc_queue_head *head, int *len, int *peak)
+{
+	pthread_mutex_lock(&head->mutex);
+	*len = head->len;
+	*peak = head->peak;
+	head->peak = head->len;
+	pthread_mutex_unlock(&head->mutex);
 }
 
 /*

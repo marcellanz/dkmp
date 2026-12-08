@@ -34,6 +34,8 @@ if ! grep -q dkm.nodaemons /proc/cmdline; then
 		sleep 1
 		V=
 		grep -q dkm.debug /proc/cmdline && V=-v
+		# dkm.monitor: report the queues to the network (browser demo)
+		grep -q dkm.monitor /proc/cmdline && V="$V -m"
 		ikcd $V >/var/log/ikcd.log 2>&1 &
 	fi
 fi

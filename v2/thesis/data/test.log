@@ -1,7 +1,7 @@
 cluster up: 3 node(s), run dir /home/agent/build/run
           boot_three_nodes_to_shell = 2.1 s
           bzImage_size = 1257984 bytes
-          initramfs_size = 950022 bytes
+          initramfs_size = 959520 bytes
 T1   ok   node1 sees all three nodes alive
 T1   ok   node2 sees all three nodes alive
 T1   ok   node3 sees all three nodes alive
@@ -13,9 +13,9 @@ T2   ok   capability request: present here, absent there, unknown library
 T2   ok   node without the binary drops out of capnodes
 T2   ok   application is not sent to a node that cannot run it
 T3   ok   without ikcd every exec is local
-          local_exec_without_ikcd = 6.4 ms per process
+          local_exec_without_ikcd = 7.4 ms per process
 T3   ok   kii round trip GET_REQ / GET_ARGS / PUT_RESP
-          kii_map_round_trip = 5.3 ms
+          kii_map_round_trip = 4.0 ms
 T3   ok   unanswered request: exec falls back to local after the timeout
 T3   ok   remote creation that nobody performs falls back to local
 T3   ok   daemon death fails pending requests and unregisters
@@ -32,26 +32,26 @@ T5   ok   open() is forwarded: a file that exists only on the origin node
 T5   ok   relative paths resolve in the origin's working directory
 T5   ok   redirection to and from files on the origin node
 T5   ok   256 KiB read and written through the shadow task unchanged
-          forwarded_io_256KiB = 0.53 s
+          forwarded_io_256KiB = 0.25 s
 T5   ok   SIGTERM to the shadow task ends the distributed process (status 143)
 T5   ok   SIGKILL to the shadow task takes the distributed process with it
 T5   ok   terminal input reaches the distributed process; Ctrl-D ends it
 T5   ok   Ctrl-C on the terminal interrupts the distributed process
 T5   ok   no request and no shadow task left behind
-          distributed_exec = 17.4 ms per process
-          local_exec_with_map_request = 13.1 ms per process
+          distributed_exec = 22.4 ms per process
+          local_exec_with_map_request = 11.1 ms per process
 T6   ok   20 % loss: 10 distributed runs, each with the right status (10/10)
 T6   ok   20 % loss: no output duplicated or lost
 T6   ok   20 % loss: forwarded file arrives unchanged
-          loss_test_duration = 35.7 s
-          frames_dropped_by_hub = 44 frames
+          loss_test_duration = 45.6 s
+          frames_dropped_by_hub = 57 frames
 T6   ok   nothing left pending after the loss test
 T7   ok   distributed by load: 6 jobs finished with the same result
-          six_jobs_three_nodes = 35.2 s
+          six_jobs_three_nodes = 37.1 s
           placement = node1:2 node2:2 node3:2 jobs
 T7   ok   all on node1: 6 jobs finished with the same result
-          six_jobs_one_node = 99.6 s
-          speedup = 2.83 x
+          six_jobs_one_node = 101.0 s
+          speedup = 2.72 x
 T7   ok   the jobs were spread over more than one node
 
 40 checks, 0 failed; results in /home/agent/build/test-results.json

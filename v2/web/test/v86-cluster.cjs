@@ -18,11 +18,12 @@ const N = parseInt(process.argv[2] || "3", 10);
 
 const hub = new Hub();
 const nodes = [];
-const seen = { hello: {}, ikc: {} };
+const seen = { hello: {}, ikc: {}, stats: {} };
 let failed = 0;
 
 hub.on_packet(pkt => {
-    if (pkt.proto === "csd" && pkt.kind === "HELLO") seen.hello[pkt.node] = pkt;
+    if (pkt.proto === "csd" && pkt.kind === "CS_HELLO") seen.hello[pkt.node] = pkt;
+    if (pkt.proto === "stats") seen.stats[pkt.node] = pkt;
     if (pkt.proto === "ikc") seen.ikc[pkt.kind] = (seen.ikc[pkt.kind] || 0) + 1;
 });
 
@@ -33,7 +34,7 @@ for (let i = 1; i <= N; i++) {
         vga_bios: { url: path.join(WEB, "vendor/bios/vgabios.bin") },
         bzimage: { url: path.join(WEB, "images/bzImage") },
         initrd: { url: path.join(WEB, "images/initramfs.cpio.gz") },
-        cmdline: "console=ttyS0 dkm.node=" + i,
+        cmdline: "console=ttyS0 dkm.monitor dkm.node=" + i,
         // v86 loads the initrd at the 64 MB mark, so the guest needs more than that.
         memory_size: 96 * 1024 * 1024,
         autostart: true,
@@ -113,9 +114,21 @@ function check(name, ok, detail) {
     check("mandel runs to completion", /checksum \d+/.test(r.out), r.out);
 
     check("the hub saw the DKM conversation",
-          seen.ikc.PROC_CREAT > 0 && seen.ikc.PROC_GO > 0 && seen.ikc.SYSCALL > 0 &&
-          seen.ikc.SYSCALL_RET > 0 && seen.ikc.SIGNAL > 0 && seen.ikc.EXIT > 0,
+          seen.ikc.PROC_CREAT_REQ > 0 && seen.ikc.PROC_GO_REQ > 0 && seen.ikc.SYSCALL_REQ > 0 &&
+          seen.ikc.SYSCALL_RET_REQ > 0 && seen.ikc.SIGNAL_REQ > 0 && seen.ikc.EXIT_REQ > 0,
           JSON.stringify(seen.ikc));
+
+    r = await sh(1, "csm node1 set .config.force_node node2; dd if=/dev/urandom of=/tmp/io bs=1k count=64 2>/dev/null; " +
+                    "for i in 1 2 3 4; do dcat /tmp/io | md5sum & done; wait; md5sum < /tmp/io");
+    const sums = r.out.match(/[0-9a-f]{32}/g) || [];
+    check("four parallel file copies through shadow tasks arrive unchanged",
+          sums.length === 5 && sums.every(s => s === sums[0]), r.out);
+    const st = seen.stats.node1;
+    check("every ikcd reports its queues (node1: " + (st ? st.sent + " sent, " + st.received + " received" : "nothing") + ")",
+          Object.keys(seen.stats).length === N && st && st.out.length === 3 && st.sent > 0,
+          JSON.stringify(seen.stats));
+    check("no request is left unanswered on the wire", Object.keys(hub.waiting).length === 0,
+          JSON.stringify(hub.waiting));
 
     console.log("\n" + (failed ? failed + " check(s) failed" : "all checks passed") +
                 ", " + hub.frames + " frames through the hub, " +

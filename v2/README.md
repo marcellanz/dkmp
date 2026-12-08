@@ -7,7 +7,7 @@ one node really run on another.
 
 - `thesis/dkm-2026.pdf` — the thesis, rewritten for this implementation.
 - `kernel/linux-7.4_dkm.patch` — the kernel change (against commit `36727e33d`, 7.4-rc6).
-- `web/` — the browser demo: three nodes in one page.
+- `web/` — the browser demo: five nodes in one page, each of which can be crashed.
 
 Nothing under `../src` or the original report was changed.
 
@@ -131,9 +131,26 @@ python3 -m http.server 8080 --bind 0.0.0.0 -d web
 - From the sandbox: run it there, then on the host
   `sbx port publish claude-dkmp 8080:8080` and open <http://localhost:8080>.
 
-The page boots three nodes in the [v86](https://github.com/copy/v86) emulator, connects
+The page boots five nodes in the [v86](https://github.com/copy/v86) emulator, connects
 their network cards through `dkm-hub.js` and decodes the DKM packets that pass
-(`web/screenshot.png` shows it after `mandel` was started on node1 and ran on node2).
+(`web/screenshot.png` shows it after `mandel` was started on node1 and ran on node2). It shows:
+
+- the load of each node, from the hello packets;
+- the queues and workers inside each ikcd. The numbers come from the daemons themselves:
+  started with `-m` (kernel command line `dkm.monitor`), an ikcd sends the state of its
+  queues to the multicast group twice a second (UDP 7877). The hub adds which requests it
+  has seen leave without a response, and how often they were repeated. "heavy I/O" together
+  with "lose 20 % of the DKM packets" makes the queues fill
+  (`web/screenshot-congested.png`);
+- one packet at a time, field by field, in the layout of the packet figures in the thesis;
+  click a line in the list of messages to look at that packet;
+- a list of every request between the kernels;
+- a crash button per node: the machine stops dead and its cable with it. The other nodes
+  notice only by its silence, and anything they had running there hangs, which is the
+  missing failure detection listed under Limits. Restart is a cold boot.
+
+The falling symbols in the background are `dkm-rain.js`; the colour buttons switch between
+green, blue, red and off.
 
 Two checks exist for it: `node web/test/v86-cluster.cjs` runs the same emulator, images
 and hub without a browser, and `web/test/browser-check.cjs` drives the page in headless

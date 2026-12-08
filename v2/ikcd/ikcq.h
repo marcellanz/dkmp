@@ -11,5 +11,6 @@ void ikcq_init(struct ikc_queue_head *head);
 int ikcq_queue_request(struct ikc_queue_head *head, struct ikc_request *req);
 int ikcq_dequeue_request(struct ikc_queue_head *head, struct ikc_request **req);
 void ikcq_wait_request(struct ikc_queue_head *head, struct ikc_request **req);
+void ikcq_look(struct ikc_queue_head *head, int *len, int *peak);
 
 #endif

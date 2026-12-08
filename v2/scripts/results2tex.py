@@ -185,7 +185,7 @@ def main():
     else:
         out["Browser"] = ("In the run for this document %d of its %d checks passed%s."
                           % (b_ok, b_ok + b_fail,
-                             "; the page had three nodes up after %s\\,s" % b_boot.group(1)
+                             "; the page had its five nodes up after %s\\,s" % b_boot.group(1)
                              if b_boot else ""))
 
     # an earlier run, kept for the remark on load averages

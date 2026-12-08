@@ -34,6 +34,15 @@
 #define IKC_CANCEL_REQ		DKM_REQ_CANCEL		/* 15 */
 #define IKC_EXIT_REQ		DKM_REQ_EXIT		/* 16 */
 
+/*
+ * Not part of the protocol between ikcd's: with -m an ikcd reports the state
+ * of its queues to the csd multicast group twice a second, for whoever
+ * watches the network (the hub of the browser demo does).
+ */
+#define IKC_STATS		40
+#define IKC_STATS_PORT		7877
+#define IKC_STATS_INTERVAL_MS	500
+
 #define IKC_PROC_CREAT_RESP	30	/* pid on the remote node, or -errno */
 #define IKC_RESP		31	/* status of any other request */
 
@@ -112,6 +121,8 @@ struct ikc_queue_head {
 	struct ikc_request_queue *queue;
 	pthread_mutex_t mutex;
 	pthread_cond_t cond;
+	int len;	/* requests waiting */
+	int peak;	/* most that waited since the last look */
 };
 
 #endif

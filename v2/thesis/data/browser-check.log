@@ -1,15 +1,14 @@
-task: [web:check] python3 -m http.server 8080 --bind 127.0.0.1 -d web >/dev/null 2>&1 &
-server=$!
-sleep 1
-node web/test/browser-check.cjs http://localhost:8080/ web/screenshot.png
-status=$?
-kill $server
-exit $status
-
-ok   three nodes boot in the page (3.1 s)
+ok   five nodes boot in the page (5.0 s)
 ok   every node card shows a load value from a hello packet
 ok   the message log shows the life of a distributed process
 ok   node1's terminal shows the output of the program that ran on node2
+ok   the packet flow shows the requests field by field
+ok   each node shows the state of its queues
+ok   heavy I/O with packet loss shows up as congestion
+ok   a crashed node is shown as crashed
+FAIL the other nodes drop it from their list of live nodes
+ok   restarted, it boots and is up again
+ok   the controls stay at the top when the page is scrolled
 ok   no script errors on the page
 
-all checks passed; screenshot: web/screenshot.png
+1 check(s) failed; screenshot: /Users/mlanz/Documents/marcellanz/dkmp/dkmp/v2/web/screenshot.png

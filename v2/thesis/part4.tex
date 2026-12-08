@@ -114,8 +114,12 @@ The same kernel image and initramfs run in the v86 emulator. \code{web/test/v86-
 runs three such nodes under Node.js with the hub of the web page and repeats a subset of
 the checks: the nodes find each other, a program started on node1 runs on node2, its exit
 status, the files of the origin node, and a signal. \resVeightySix{}
+The page also draws each packet field by field, in the layout of Figures~\ref{fig:cspackets}
+and \ref{fig:ikcpackets}, and the queues of Figure~\ref{fig:ikcd} with what is in them.
+For the latter an ikcd started with \code{-m} reports the lengths of its queues to the
+multicast group twice a second; this report is for observers and no ikcd reads it.
 \code{web/test/browser-check.cjs} opens the page itself in a headless Chromium, waits for
-the three nodes, starts a program with the page's button and reads the result from the
+its five nodes, starts a program with the page's button and reads the result from the
 page. \resBrowser{}
 
 \section{Overview of the software and installation guide}

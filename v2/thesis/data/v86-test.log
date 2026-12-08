@@ -7,5 +7,8 @@ ok   files and pipes of the origin node are reachable
 ok   a signal to the shadow task ends the distributed process
 ok   mandel runs to completion
 ok   the hub saw the DKM conversation
+ok   four parallel file copies through shadow tasks arrive unchanged
+ok   every ikcd reports its queues (node1: 101 sent, 100 received)
+ok   no request is left unanswered on the wire
 
-all checks passed, 214 frames through the hub, 6.1 s
+all checks passed, 1231 frames through the hub, 7.9 s

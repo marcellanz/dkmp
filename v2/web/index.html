@@ -3,37 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DKM: three Linux kernels sharing their processes</title>
+<title>DKM: five Linux kernels sharing their processes</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="vendor/xterm/xterm.css">
 <style>
 :root {
-  color-scheme: light;
-  --surface-0: #f6f6f4;
-  --surface-1: #ffffff;
-  --border: #dcdcd8;
-  --text-primary: #191919;
-  --text-secondary: #666666;
-  --node-1: #257de0;
-  --node-2: #f47230;
-  --node-3: #00b894;
-  --critical: #dc3c3d;
+  /* one dark theme: the terminals are dark, and so is the rain behind the page */
+  color-scheme: dark;
+  --surface-0: #0b0d0f;
+  --surface-1: #17191c;
+  --border: #33373c;
+  --text-primary: #efefef;
+  --text-secondary: #9c9c9c;
+  --node-1: #338ced;
+  --node-2: #e76624;
+  --node-3: #00a888;
+  --node-4: #d28e05;
+  --node-5: #e24d8b;
+  --critical: #eb6263;
+  --warning: #fbb315;
   --good: #0aac23;
-  --accent: #257de0;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --surface-0: #111111;
-    --surface-1: #191919;
-    --border: #383838;
-    --text-primary: #efefef;
-    --text-secondary: #9c9c9c;
-    --node-1: #338ced;
-    --node-2: #e76624;
-    --node-3: #00a888;
-    --accent: #338ced;
-  }
+  --accent: #338ced;
+  --tint: #24272b;
 }
 * { box-sizing: border-box; }
 body {
@@ -42,6 +33,8 @@ body {
   color: var(--text-primary);
   font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
+/* the falling symbols of dkm-rain.js, kept well in the background */
+#rain { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; opacity: .5; pointer-events: none; }
 main { max-width: 1800px; margin: 0 auto; padding: 20px 24px 48px; }
 h1 { font-size: 22px; margin: 0 0 4px; }
 h2 { font-size: 15px; margin: 0 0 10px; }
@@ -50,14 +43,21 @@ p { margin: 0 0 10px; max-width: 78ch; }
 a { color: var(--accent); }
 section { margin-top: 22px; }
 .card {
-  background: var(--surface-1);
+  background: color-mix(in srgb, var(--surface-1) 90%, transparent);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 14px 16px;
 }
 
 /* controls: one row above everything they act on */
-.controls { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+.controls {
+  display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center;
+  position: sticky; top: 0; z-index: 20;
+  margin: 14px -12px 0; padding: 10px 12px;
+  background: color-mix(in srgb, var(--surface-0) 88%, transparent);
+  backdrop-filter: blur(6px);
+  border-bottom: 1px solid var(--border);
+}
 .controls button, .controls select {
   font: inherit;
   padding: 6px 12px;
@@ -70,13 +70,22 @@ section { margin-top: 22px; }
 .controls button:hover:not(:disabled) { border-color: var(--accent); }
 .controls button:disabled { opacity: .5; cursor: default; }
 .controls label { display: inline-flex; gap: 6px; align-items: center; color: var(--text-secondary); }
+.rainpick { display: inline-flex; gap: 4px; align-items: center; color: var(--text-secondary); }
+.controls .rainpick button { padding: 4px 9px; font-size: 13px; display: inline-flex; gap: 5px; align-items: center; }
+.rainpick button[aria-pressed="true"] { border-color: var(--text-primary); }
+.rainpick i { width: 10px; height: 10px; border-radius: 50%; background: var(--rc); display: inline-block; }
 .controls .sep { width: 1px; align-self: stretch; background: var(--border); margin: 0 4px; }
 
 /* cluster overview */
-.cluster { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.cluster { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
 .node-name { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .swatch { width: 12px; height: 12px; border-radius: 3px; background: var(--c); flex: none; }
 .node-state { margin-left: auto; font-weight: 400; font-size: 13px; color: var(--text-secondary); }
+.node-state.down { color: var(--critical); font-weight: 600; }
+.crash { font: inherit; font-size: 12px; font-weight: 400; padding: 1px 8px; border: 1px solid var(--border);
+         border-radius: 6px; background: var(--surface-1); color: var(--text-primary); cursor: pointer; }
+.crash:hover { border-color: var(--critical); }
+.card.down { opacity: .6; }
 .figure { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 6px; }
 .figure .value { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .figure .unit { color: var(--text-secondary); font-size: 13px; }
@@ -102,12 +111,72 @@ section { margin-top: 22px; }
 .wire .box { fill: var(--surface-1); stroke: var(--border); stroke-width: 1.5; }
 .wire-caption { color: var(--text-secondary); font-size: 13px; margin: 6px 0 0; }
 
+/* inside the ikcd: queues and workers */
+.queues { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 18px 28px; }
+.qnode-head { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-bottom: 8px; }
+.badge { margin-left: auto; font-weight: 600; font-size: 12px; padding: 2px 8px; border-radius: 10px;
+         border: 1px solid var(--border); color: var(--text-secondary); white-space: nowrap; }
+.badge.busy { border-color: var(--warning); color: var(--text-primary); }
+.badge.jam { border-color: var(--critical); color: var(--critical); }
+.qrow { display: grid; grid-template-columns: 9.5em auto 1fr; gap: 10px; align-items: center;
+        font-size: 13px; padding: 3px 0; }
+.qrow .what { color: var(--text-secondary); }
+.slots { display: flex; gap: 2px; }
+.slot { width: 12px; height: 16px; border-radius: 3px;
+        background: color-mix(in oklab, var(--c) 18%, var(--surface-1)); }
+.slot.full { background: var(--c); }
+.slot.peak { outline: 1.5px solid var(--c); outline-offset: -1.5px; }
+.qstate { color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qstate b { color: var(--text-primary); font-weight: 600; }
+.qstate .rep { color: var(--critical); font-weight: 600; }
+.qtotals { margin-top: 6px; font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.note { color: var(--text-secondary); font-size: 13px; margin: 10px 0 0; }
+
+/* one packet, drawn like the packet figures of the thesis */
+.pkt-title { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; margin-bottom: 10px; }
+.pkt-title .name { font-weight: 600; }
+.pkt-title .meta { color: var(--text-secondary); font-size: 13px; }
+.pkt-title button { margin-left: auto; font: inherit; font-size: 13px; padding: 2px 10px;
+                    border: 1px solid var(--border); border-radius: 6px; background: var(--surface-1);
+                    color: var(--text-primary); cursor: pointer; }
+.pkt { display: flex; flex-wrap: wrap; row-gap: 8px; }
+/* the flow: a pane that does not change size, rows that are all alike */
+#pktflow { height: 498px; overflow-y: scroll; overflow-x: hidden; border: 1px solid var(--border);
+           border-radius: 6px; padding: 0 12px; background: var(--surface-0); }
+.pstrip { height: 83px; box-sizing: border-box; padding: 7px 0 0; border-top: 1px solid var(--border);
+          overflow: hidden; }
+.pstrip:first-child { border-top: 0; }
+.pstrip.held { box-shadow: inset 3px 0 0 var(--accent); padding-left: 10px; }
+.pstrip .pkt-title { margin-bottom: 4px; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
+.pstrip .pkt-title .meta { overflow: hidden; text-overflow: ellipsis; }
+.pstrip .pkt { flex-wrap: nowrap; overflow: hidden; }
+.pstrip .pf { flex: 0 0 auto; padding: 1px 7px 2px; }
+.pstrip .pf.data { flex: 1 1 0; min-width: 5em; }
+.pstrip .pf.data .fv { white-space: nowrap; max-height: none; }
+button.mini { margin-left: 12px; font: inherit; font-size: 13px; font-weight: 400; padding: 2px 10px;
+              border: 1px solid var(--border); border-radius: 6px; background: var(--surface-1);
+              color: var(--text-primary); cursor: pointer; }
+button.mini[aria-pressed="true"] { border-color: var(--accent); }
+.pf { border: 1px solid var(--text-secondary); margin-right: -1px; padding: 3px 7px 4px;
+      min-width: 2.6em; max-width: 30em; text-align: center; background: var(--surface-1); }
+.pf.hdr { background: var(--tint); }
+.pf.len { color: var(--text-secondary); }
+.pf.data { text-align: left; flex: 1 1 14em; }
+.pf .fn { font-size: 11px; color: var(--text-secondary); white-space: nowrap; }
+.pf .fv { font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow: hidden;
+          text-overflow: ellipsis; white-space: nowrap; }
+.pf.data .fv { white-space: pre-wrap; word-break: break-all; max-height: 4.4em; }
+.pf .fb { font-size: 10px; color: var(--text-secondary); }
+#log tr { cursor: pointer; }
+#log tr:hover td { background: var(--tint); }
+#log tr.sel td { background: var(--tint); font-weight: 600; }
+
 /* terminals */
 .terminals { display: grid; grid-template-columns: repeat(auto-fit, minmax(590px, 1fr)); gap: 12px; }
 .term-card { padding: 0; overflow: hidden; border-top: 3px solid var(--c); }
 .term-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; font-weight: 600; }
 .term-head span.hint { margin-left: auto; font-weight: 400; font-size: 13px; color: var(--text-secondary); }
-.term { background: #111111; padding: 6px 8px; overflow-x: auto; }
+.term { background: #050607; padding: 6px 8px; overflow-x: auto; }
 
 /* message log: the table view of the wire */
 .log-wrap { max-height: 340px; overflow: auto; }
@@ -124,7 +193,7 @@ tr.lost td { color: var(--critical); }
 </head>
 <body>
 <main>
-  <h1>DKM: three Linux kernels sharing their processes</h1>
+  <h1>DKM: five Linux kernels sharing their processes</h1>
   <p class="lede">Each terminal below is a PC emulated in this page, running Linux 7.4 with the
   DKM extension from a 1999 diploma thesis. A program started on one node may run on another:
   the node it was started on keeps a <em>shadow task</em> that owns the terminal and the files,
@@ -140,8 +209,9 @@ tr.lost td { color: var(--critical); }
   <section class="controls" aria-label="Scenario">
     <button data-cmd="whereami" disabled>whereami on node1</button>
     <button data-cmd="mandel" disabled>mandel on node1</button>
-    <button data-cmd="mandel -q -i 4000 -r 4 & mandel -q -i 4000 -r 4 & mandel -q -i 4000 -r 4 & wait" disabled>three jobs on node1</button>
+    <button data-cmd="for i in 1 2 3 4 5; do mandel -q -i 4000 -r 4 & done; wait" disabled>five jobs on node1</button>
     <button data-cmd="burn 30 &" disabled>load node1 for 30 s</button>
+    <button data-cmd="dd if=/dev/urandom of=/tmp/io bs=1k count=128 2>/dev/null; for i in 1 2 3 4 5 6; do dcat /tmp/io >/dev/null & done; wait" disabled>heavy I/O: six file copies on node1</button>
     <button data-cmd="csm node1 tree .alive" disabled>show node1's view of the cluster</button>
     <span class="sep"></span>
     <label>placement
@@ -149,18 +219,39 @@ tr.lost td { color: var(--critical); }
         <option value="">by load (the arbiter decides)</option>
         <option value="node2">always node2</option>
         <option value="node3">always node3</option>
+        <option value="node4">always node4</option>
+        <option value="node5">always node5</option>
         <option value="node1">always local</option>
       </select>
     </label>
     <label><input type="checkbox" id="lossy" disabled> lose 20 % of the DKM packets</label>
+    <span class="sep"></span>
+    <span class="rainpick" role="group" aria-label="Background">background
+      <button type="button" data-rain="green"><i style="--rc:#28c86e"></i>green</button>
+      <button type="button" data-rain="blue"><i style="--rc:#4696ff"></i>blue</button>
+      <button type="button" data-rain="red"><i style="--rc:#f05050"></i>red</button>
+      <button type="button" data-rain="off">off</button>
+    </span>
   </section>
 
   <section class="cluster" id="cluster" aria-label="Nodes"></section>
 
+  <section class="card" aria-label="Queues">
+    <h2>Inside the ikcd: queues and workers</h2>
+    <div class="queues" id="queues"></div>
+    <p class="note">Each ikcd reports its queues twice a second; the hub adds which requests it
+    has seen leave without a response yet. A filled slot is a request waiting now, an outlined
+    one was waiting at some point in the last half second. A worker sends one request at a time
+    and repeats it every second until it is answered, so one lost packet holds up everything
+    queued behind it. Start the heavy I/O and switch packet loss on to see it, or crash a node
+    that runs something for another: nobody tells the others, the csd drops it from its list
+    after ten seconds without a hello packet, and requests to it are repeated in vain.</p>
+  </section>
+
   <section class="card wire" aria-label="Network">
     <h2>The wire</h2>
     <svg id="wire" viewBox="0 0 900 150" role="img"
-         aria-label="Packets between the three nodes; the message log below lists them"></svg>
+         aria-label="Packets between the nodes; the message log below lists them"></svg>
     <p class="wire-caption">A dot is one request between two ikcd daemons, in the colour of the
     node that sent it. Hello packets of the csd (every 2 s, to all nodes) are drawn small.
     <span id="hub-stats"></span></p>
@@ -168,13 +259,25 @@ tr.lost td { color: var(--critical); }
 
   <section class="terminals" id="terminals" aria-label="Consoles"></section>
 
+  <section class="card" aria-label="Packets">
+    <h2>The packets as they pass
+      <button type="button" id="flow-pause" class="mini">pause</button></h2>
+    <div id="pktflow"><div class="empty">Waiting for the first request between two nodes.</div></div>
+    <p class="note">The newest packet is at the bottom. Each is drawn in the layout the thesis uses for
+    packet formats: fields in wire order, sizes in bytes, integers in network byte order, the
+    header shaded. The flow shows the same packets as the list below; click a line there to hold
+    the flow and look at that packet.</p>
+  </section>
+
   <section class="card" aria-label="Messages">
     <h2>What the kernels said
       <label style="font-weight:400;color:var(--text-secondary);margin-left:12px">
-        <input type="checkbox" id="show-acks"> show responses</label></h2>
+        <input type="checkbox" id="show-acks"> show responses</label>
+      <label style="font-weight:400;color:var(--text-secondary);margin-left:12px">
+        <input type="checkbox" id="show-csd"> show csd packets</label></h2>
     <div class="log-wrap">
       <table>
-        <thead><tr><th>s</th><th>from</th><th>to</th><th>message</th><th>what</th></tr></thead>
+        <thead><tr><th>s</th><th>from</th><th>to</th><th>message</th><th>bytes</th><th>what</th></tr></thead>
         <tbody id="log"></tbody>
       </table>
       <div class="empty" id="log-empty">Nothing yet. Start a program on node1.</div>
@@ -186,7 +289,7 @@ tr.lost td { color: var(--critical); }
     Everything else (<code>ls</code>, <code>ps</code>, <code>burn</code>, the shell) runs where you
     type it. Try <code>cat /proc/dkm</code>, <code>cat /proc/$$/dkm</code>,
     <code>echo hi | dcat</code>, or start <code>mandel -r 50</code> and press Ctrl-C.</p>
-    <p>All three machines share this page's one thread, so the jobs do not get faster here;
+    <p>All five machines share this page's one thread, so the jobs do not get faster here;
     under QEMU each node is a process of its own and they do.</p>
   </section>
 </main>
@@ -195,5 +298,6 @@ tr.lost td { color: var(--critical); }
 <script src="vendor/v86/libv86.js"></script>
 <script src="dkm-hub.js"></script>
 <script src="dkm-demo.js"></script>
+<script src="dkm-rain.js"></script>
 </body>
 </html>

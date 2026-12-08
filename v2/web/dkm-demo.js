@@ -2,14 +2,16 @@
 /*
  * dkm-demo.js: the browser demo. Three v86 machines boot the DKM kernel,
  * dkm-hub.js connects their network cards, and this file shows what goes
- * over the wire.
+ * over the wire: the load of each node, the queues inside each ikcd, every
+ * request between the kernels, and one packet at a time field by field.
  */
 (function () {
     "use strict";
 
-    var NODES = 3;
-    var LOAD_SCALE = 2;         /* the meter is full at this one-minute load */
+    var NODES = 5;
+    var LOAD_SCALE = 2;         /* the load meter is full at this one-minute load */
     var MAX_LOG_ROWS = 300;
+    var SLOTS = 8;              /* queue slots drawn; more is written as a number */
     var SVG = "http://www.w3.org/2000/svg";
 
     if (location.protocol === "file:") {
@@ -21,6 +23,7 @@
     var t0 = performance.now();
     var nodes = [];
     var tasks = {};             /* "node2:57" -> origin node of a distributed process */
+    var selected_row = null;    /* the line of the list whose packet is held in the flow */
 
     function el(tag, attrs, text) {
         var e = document.createElement(tag);
@@ -41,14 +44,89 @@
         return m ? nodes[m[1] - 1] : null;
     }
 
+    function seconds() {
+        return ((performance.now() - t0) / 1000).toFixed(1);
+    }
+
     /*
      * Node cards and terminals
      */
 
+    function make_slots(parent) {
+        var box = el("div", { "class": "slots" }), slots = [];
+        for (var i = 0; i < SLOTS; i++) {
+            slots.push(el("span", { "class": "slot" }));
+            box.appendChild(slots[i]);
+        }
+        parent.appendChild(box);
+        return slots;
+    }
+
+    function queue_row(parent, label) {
+        var row = el("div", { "class": "qrow" });
+        row.appendChild(el("span", { "class": "what" }, label));
+        var q = { slots: make_slots(row), state: el("span", { "class": "qstate" }, "idle") };
+        row.appendChild(q.state);
+        parent.appendChild(row);
+        return q;
+    }
+
+    function make_queues(node) {
+        var box = el("div", { style: "--c:" + node.colour });
+        var head = el("div", { "class": "qnode-head" });
+        head.appendChild(el("span", { "class": "swatch" }));
+        head.appendChild(el("span", {}, node.name));
+        node.badge = el("span", { "class": "badge" }, "no report yet");
+        head.appendChild(node.badge);
+        box.appendChild(head);
+        node.q_kernel = queue_row(box, "kernel requests");
+        node.q_out = [];
+        for (var i = 1; i <= 3; i++)        /* IKC_NR_OUT_WORKERS */
+            node.q_out.push(queue_row(box, "pending_out #" + i));
+        node.q_in = queue_row(box, "pending_in");
+        node.q_totals = el("div", { "class": "qtotals" }, "");
+        box.appendChild(node.q_totals);
+        document.getElementById("queues").appendChild(box);
+    }
+
+    /* power on: a new machine, plugged into the hub */
+    function boot(node) {
+        node.emu = new V86({
+            wasm_path: "vendor/v86/v86.wasm",
+            bios: { url: "vendor/bios/seabios.bin" },
+            vga_bios: { url: "vendor/bios/vgabios.bin" },
+            bzimage: { url: "images/bzImage" },
+            initrd: { url: "images/initramfs.cpio.gz" },
+            /* dkm.monitor: the ikcd reports its queues to the network */
+            cmdline: "console=ttyS0 dkm.monitor dkm.node=" + node.id,
+            /* v86 loads the initrd at the 64 MB mark, so the guest needs more than that */
+            memory_size: 96 * 1024 * 1024,
+            autostart: true,
+            disable_keyboard: true,
+            disable_mouse: true,
+            disable_speaker: true,
+        });
+        var tail = "";
+        node.emu.add_listener("serial0-output-byte", function (byte) {
+            node.pending.push(byte);
+            if (!node.ready) {
+                tail = (tail + String.fromCharCode(byte)).slice(-40);
+                if (tail.indexOf("ready") >= 0) {
+                    node.ready = true;
+                    tail = "";
+                    node.state.textContent = "up";
+                    if (node.id === 1) enable_controls();
+                }
+            }
+        });
+        node.port = hub.attach(node.emu, node.name);
+    }
+
     function make_node(i) {
         var name = "node" + i;
         var colour = "var(--node-" + i + ")";
-        var node = { id: i, name: name, colour: colour, ready: false, last_hello: 0, pending: [] };
+        var node = { id: i, name: name, colour: colour, ready: false, last_hello: 0, pending: [],
+                     stats: null };
 
         var card = el("div", { "class": "card", style: "--c:" + colour });
         var head = el("div", { "class": "node-name" });
@@ -56,7 +134,14 @@
         head.appendChild(el("span", {}, name + " · 10.0.0." + i));
         node.state = el("span", { "class": "node-state" }, "booting");
         head.appendChild(node.state);
+        node.crash = el("button", { type: "button", "class": "crash",
+                                    title: "stop this machine dead, as if the power had failed" }, "crash");
+        node.crash.addEventListener("click", function () {
+            crash_or_restart(node);
+        });
+        head.appendChild(node.crash);
         card.appendChild(head);
+        node.card = card;
 
         var figure = el("div", { "class": "figure" });
         node.value = el("span", { "class": "value" }, "–");
@@ -84,6 +169,8 @@
         card.appendChild(facts);
         document.getElementById("cluster").appendChild(card);
 
+        make_queues(node);
+
         var tcard = el("div", { "class": "card term-card", style: "--c:" + colour });
         var thead = el("div", { "class": "term-head" });
         thead.appendChild(el("span", { "class": "swatch" }));
@@ -97,41 +184,49 @@
         node.term = new Terminal({
             cols: 80, rows: 15, fontSize: 12, cursorBlink: true, scrollback: 2000,
             fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
-            theme: { background: "#111111", foreground: "#e6e6e6" },
+            theme: { background: "#050607", foreground: "#e6e6e6" },
         });
         node.term.open(tdiv);
-
-        node.emu = new V86({
-            wasm_path: "vendor/v86/v86.wasm",
-            bios: { url: "vendor/bios/seabios.bin" },
-            vga_bios: { url: "vendor/bios/vgabios.bin" },
-            bzimage: { url: "images/bzImage" },
-            initrd: { url: "images/initramfs.cpio.gz" },
-            cmdline: "console=ttyS0 dkm.node=" + i,
-            /* v86 loads the initrd at the 64 MB mark, so the guest needs more than that */
-            memory_size: 96 * 1024 * 1024,
-            autostart: true,
-            disable_keyboard: true,
-            disable_mouse: true,
-            disable_speaker: true,
-        });
         node.term.onData(function (data) {
-            node.emu.serial0_send(data);
+            if (!node.down) node.emu.serial0_send(data);
         });
-        var tail = "";
-        node.emu.add_listener("serial0-output-byte", function (byte) {
-            node.pending.push(byte);
-            if (!node.ready) {
-                tail = (tail + String.fromCharCode(byte)).slice(-40);
-                if (tail.indexOf("ready") >= 0) {
-                    node.ready = true;
-                    node.state.textContent = "up";
-                    if (i === 1) enable_controls();
-                }
-            }
-        });
-        hub.attach(node.emu, name);
+
+        boot(node);
         return node;
+    }
+
+    /*
+     * Crash: the machine stops between two instructions and its network
+     * cable goes dead. Nothing is shut down and nobody is told; the other
+     * nodes find out the way they would in reality, by not hearing from it.
+     * Restart is a cold boot of a new machine: the node comes back with
+     * nothing of what it ran.
+     */
+    function crash_or_restart(node) {
+        if (!node.down) {
+            node.down = true;
+            hub.detach(node.port);
+            node.emu.destroy();
+            node.ready = false;
+            node.stats = null;
+            node.state.textContent = "crashed";
+            node.state.className = "node-state down";
+            node.card.classList.add("down");
+            node.badge.className = "badge jam";
+            node.badge.textContent = "\u2715 crashed";
+            node.crash.textContent = "restart";
+            node.term.write("\r\n\x1b[31m*** " + node.name + " crashed ***\x1b[0m\r\n");
+        } else {
+            node.down = false;
+            node.last_hello = 0;
+            node.state.textContent = "booting";
+            node.state.className = "node-state";
+            node.card.classList.remove("down");
+            node.badge.className = "badge";
+            node.badge.textContent = "no report yet";
+            node.crash.textContent = "crash";
+            boot(node);
+        }
     }
 
     /* terminal output is written once per frame, not once per byte */
@@ -145,15 +240,79 @@
     }
 
     /*
+     * Queues. The numbers come from the ikcd itself (STATS packets); which
+     * request a worker is waiting on, and how often it has repeated it, is
+     * what the hub has seen on the wire.
+     */
+
+    function paint_slots(slots, len, peak) {
+        for (var i = 0; i < slots.length; i++) {
+            slots[i].className = "slot" + (i < len ? " full" : (i < peak ? " peak" : ""));
+        }
+    }
+
+    function show_queues(node) {
+        var st = node.stats, waiting = hub.waiting_of(node.name);
+        var now = performance.now(), worst = 0, repeating = false, i, w, text;
+        if (!st || node.down) return;
+
+        paint_slots(node.q_kernel.slots, st.kernel_pending, st.kernel_pending);
+        node.q_kernel.state.textContent = st.kernel_pending
+            ? st.kernel_pending + " task" + (st.kernel_pending > 1 ? "s" : "") + " asleep, waiting for an answer"
+            : "none waiting";
+
+        for (i = 0; i < node.q_out.length && i < st.out.length; i++) {
+            paint_slots(node.q_out[i].slots, st.out[i].len, st.out[i].peak);
+            worst = Math.max(worst, st.out[i].peak);
+            w = waiting[i + 1];
+            node.q_out[i].state.textContent = "";
+            if (w) {
+                text = "\u2192 " + w.to + " " + w.kind + ", " +
+                    ((now - w.since) / 1000).toFixed(1) + " s unanswered";
+                node.q_out[i].state.appendChild(document.createTextNode(text));
+                if (w.repeats) {
+                    repeating = true;
+                    node.q_out[i].state.appendChild(
+                        el("span", { "class": "rep" }, " ↻ repeated " + w.repeats + "×"));
+                }
+            } else {
+                text = st.out[i].busy ? "worker busy" : "worker idle";
+                if (st.out[i].len > SLOTS) text += ", " + st.out[i].len + " waiting";
+                node.q_out[i].state.textContent = text;
+            }
+        }
+
+        paint_slots(node.q_in.slots, st.inq.len, st.inq.peak);
+        worst = Math.max(worst, st.inq.peak);
+        node.q_in.state.textContent = st.inq.busy + " of " + st.inq.workers + " workers busy";
+
+        node.q_totals.textContent = st.sent + " requests sent, " + st.received + " carried out for others, " +
+            st.repeats + " repeated";
+
+        if (repeating || worst >= 4) {
+            node.badge.className = "badge jam";
+            node.badge.textContent = "⚠ congested: " +
+                (repeating ? "a worker repeats a lost request" : worst + " requests queued");
+        } else if (worst >= 2 || st.kernel_pending >= 2) {
+            node.badge.className = "badge busy";
+            node.badge.textContent = "▲ busy: requests are queueing";
+        } else {
+            node.badge.className = "badge";
+            node.badge.textContent = "✓ flowing";
+        }
+    }
+
+    /*
      * The wire: nodes on top, the hub below, one cable each.
      */
 
     var wire = document.getElementById("wire");
     var HUB = { x: 450, y: 118 };
     var dots = [];
+    var hub_label = null, hub_label_time = 0;
 
     function node_xy(i) {
-        return { x: 150 + (i - 1) * 300, y: 46 };
+        return { x: 90 + (i - 1) * 180, y: 46 };
     }
 
     function draw_wire() {
@@ -174,6 +333,8 @@
                                        height: 26, rx: 6 }));
         wire.appendChild(svg("text", { x: HUB.x, y: HUB.y + 6, "text-anchor": "middle",
                                        "class": "dim" }, "hub"));
+        hub_label = svg("text", { x: HUB.x + 44, y: HUB.y + 6 }, "");
+        wire.appendChild(hub_label);
     }
 
     function add_dot(pkt) {
@@ -186,13 +347,13 @@
         var c = svg("circle", { r: small ? 2.5 : 5, fill: from.colour,
                                 stroke: "var(--surface-1)", "stroke-width": small ? 0 : 2 });
         wire.appendChild(c);
-        var label = null;
+        /* one caption at the hub, for the newest request */
         if (!small && !pkt.response) {
-            label = svg("text", { x: HUB.x + 44, y: HUB.y + 6,
-                                  fill: pkt.lost ? "var(--critical)" : undefined },
-                        (pkt.lost ? "✕ lost: " : "") + pkt.kind);
-            wire.appendChild(label);
+            hub_label.textContent = (pkt.lost ? "\u2715 lost: " : "") + pkt.kind + " from " + pkt.src;
+            hub_label.setAttribute("fill", pkt.lost ? "var(--critical)" : "var(--text-primary)");
+            hub_label_time = performance.now();
         }
+        var label = null;
         dots.push({ c: c, label: label, path: path, start: performance.now(),
                     time: 350 * (path.length - 1) });
     }
@@ -213,8 +374,89 @@
             d.c.setAttribute("cy", p.y + (q.y - p.y) * u);
             if (d.label) d.label.setAttribute("opacity", 1 - t * t);
         }
+        hub_label.setAttribute("opacity", Math.max(0, 1 - (now - hub_label_time) / 1500));
         flush_terminals();
         requestAnimationFrame(animate);
+    }
+
+    /*
+     * One packet, field by field, the way the thesis draws packet formats.
+     */
+
+    var FLOW_STRIPS = 60;       /* packets kept in the pane */
+    var flow_queue = [];        /* arrived since the last repaint */
+    var flow_held = false;
+
+    function packet_strip(pkt, at) {
+        var strip = el("div", { "class": "pstrip" });
+        var title = el("div", { "class": "pkt-title" }), box = el("div", { "class": "pkt" });
+        var from = node_by_name(pkt.src);
+        var i, f, d, header = pkt.proto === "ikc" ? 3 : (pkt.kind === "CS_HELLO" ? 2 : 3);
+        if (from) title.appendChild(el("span", { "class": "swatch", style: "--c:" + from.colour }));
+        title.appendChild(el("span", { "class": "name" }, pkt.kind));
+        title.appendChild(el("span", { "class": "meta" },
+            pkt.src + " \u2192 " + pkt.dst + ", UDP port " + pkt.dport + ", " + pkt.bytes +
+            " bytes, at " + at + " s" +
+            (pkt.repeat ? ", repetition " + pkt.repeat : "") +
+            (pkt.rtt !== undefined ? ", " + pkt.rtt.toFixed(0) + " ms after its request" : "") +
+            (pkt.lost ? ", \u2715 lost on the wire" : "") +
+            (pkt.fragmented ? ", continues in further Ethernet frames" : "")));
+        for (i = 0; i < pkt.fields.length; i++) {
+            f = pkt.fields[i];
+            if (f.kind === "data" && f.bytes === 0) continue;
+            d = el("div", { "class": "pf" + (i < header ? " hdr" : "") +
+                                     (f.kind === "len" ? " len" : "") + (f.kind === "data" ? " data" : ""),
+                            title: f.name + ": " + f.value });
+            d.appendChild(el("div", { "class": "fn" }, f.name));
+            d.appendChild(el("div", { "class": "fv" }, f.value === "" ? "\u00a0" : f.value));
+            d.appendChild(el("div", { "class": "fb" }, f.bytes + (f.bytes === 1 ? " byte" : " bytes")));
+            box.appendChild(d);
+        }
+        strip.appendChild(title);
+        strip.appendChild(box);
+        return strip;
+    }
+
+    /*
+     * The flow is a pane of fixed height with one row per packet, oldest on
+     * top, like the list below it. It is repainted a few times a second,
+     * however many packets pass, and stays scrolled to the newest.
+     */
+    function paint_flow() {
+        var flow = document.getElementById("pktflow"), i;
+        if (flow_held || !flow_queue.length) {
+            flow_queue = [];
+            return;
+        }
+        if (flow.firstChild && flow.firstChild.className === "empty") flow.textContent = "";
+        for (i = Math.max(0, flow_queue.length - FLOW_STRIPS); i < flow_queue.length; i++)
+            flow.appendChild(packet_strip(flow_queue[i].pkt, flow_queue[i].at));
+        flow_queue = [];
+        while (flow.children.length > FLOW_STRIPS) flow.firstChild.remove();
+        flow.scrollTop = flow.scrollHeight;
+    }
+
+    function hold_flow(held) {
+        var b = document.getElementById("flow-pause");
+        flow_held = held;
+        b.textContent = held ? "resume" : "pause";
+        b.setAttribute("aria-pressed", held);
+        if (!held && selected_row) {
+            selected_row.classList.remove("sel");
+            selected_row = null;
+        }
+    }
+
+    /* one packet picked from the list: hold the flow and show it at the end */
+    function show_packet(pkt, at) {
+        var flow = document.getElementById("pktflow"), strip = packet_strip(pkt, at);
+        var old = flow.querySelector(".held");
+        hold_flow(true);
+        if (old) old.remove();
+        if (flow.firstChild && flow.firstChild.className === "empty") flow.textContent = "";
+        strip.classList.add("held");
+        flow.appendChild(strip);
+        flow.scrollTop = flow.scrollHeight;
     }
 
     /*
@@ -225,7 +467,7 @@
         var node = node_by_name(pkt.node);
         if (!node) return;
         node.last_hello = performance.now();
-        if (node.ready) node.state.textContent = "up";
+        if (node.ready && !node.down) node.state.textContent = "up";
         node.value.textContent = pkt.loadavg1.toFixed(2);
         node.fill.style.width = Math.min(100, pkt.loadavg1 / LOAD_SCALE * 100) + "%";
         node.meter.setAttribute("aria-valuenow", pkt.loadavg1.toFixed(2));
@@ -255,34 +497,53 @@
     }
 
     function log_packet(pkt) {
+        var at = seconds();
         if (pkt.response && !document.getElementById("show-acks").checked) return;
         var body = document.getElementById("log");
         var tr = el("tr", pkt.lost ? { "class": "lost" } : {});
-        tr.appendChild(el("td", { "class": "num" }, ((performance.now() - t0) / 1000).toFixed(1)));
+        tr.appendChild(el("td", { "class": "num" }, at));
         tr.appendChild(who(pkt.src));
         tr.appendChild(who(pkt.dst));
-        tr.appendChild(el("td", {}, pkt.kind));
+        tr.appendChild(el("td", {}, pkt.kind + (pkt.repeat ? " ↻" + pkt.repeat : "")));
+        tr.appendChild(el("td", { "class": "num" }, String(pkt.bytes)));
         tr.appendChild(el("td", { "class": "detail" },
                           (pkt.detail || "") + (pkt.lost ? " ✕ lost on the wire" : "")));
+        tr.addEventListener("click", function () {
+            show_packet(pkt, at);
+            if (selected_row) selected_row.classList.remove("sel");
+            selected_row = tr;
+            tr.classList.add("sel");
+        });
         body.insertBefore(tr, body.firstChild);
         while (body.children.length > MAX_LOG_ROWS) body.lastChild.remove();
         document.getElementById("log-empty").hidden = true;
+        flow_queue.push({ pkt: pkt, at: at });
     }
 
     hub.on_packet(function (pkt) {
+        var node;
+        if (pkt.proto === "stats") {
+            node = node_by_name(pkt.node);
+            if (node) {
+                node.stats = pkt;
+                show_queues(node);
+            }
+            return;
+        }
         if (pkt.proto === "csd") {
-            if (pkt.kind === "HELLO") {
+            if (pkt.kind === "CS_HELLO") {
                 on_hello(pkt);
                 add_dot(pkt);
             }
+            if (document.getElementById("show-csd").checked) log_packet(pkt);
             return;
         }
         add_dot(pkt);
         log_packet(pkt);
         if (pkt.lost) return;
-        if (pkt.kind === "PROC_GO" && pkt.go) {
+        if (pkt.kind === "PROC_GO_REQ" && pkt.go) {
             tasks[pkt.dst + ":" + pkt.r_pid] = pkt.src;
-        } else if (pkt.kind === "EXIT") {
+        } else if (pkt.kind === "EXIT_REQ") {
             delete tasks[pkt.src + ":" + pkt.r_pid];
         }
         count_tasks();
@@ -299,12 +560,12 @@
     }
 
     function enable_controls() {
-        var controls = document.querySelectorAll(".controls button, .controls select, .controls input");
+        var controls = document.querySelectorAll(".controls button[data-cmd], .controls select, #lossy");
         for (var i = 0; i < controls.length; i++) controls[i].disabled = false;
     }
 
     function setup_controls() {
-        var buttons = document.querySelectorAll(".controls button");
+        var buttons = document.querySelectorAll(".controls button[data-cmd]");
         for (var i = 0; i < buttons.length; i++) {
             buttons[i].addEventListener("click", function () {
                 type_on_node1(this.getAttribute("data-cmd"));
@@ -314,6 +575,9 @@
             type_on_node1(this.value ? "csm node1 set .config.force_node " + this.value
                                      : "csm node1 del .config.force_node");
         });
+        document.getElementById("flow-pause").addEventListener("click", function () {
+            hold_flow(!flow_held);
+        });
         document.getElementById("lossy").addEventListener("change", function () {
             hub.drop_percent = this.checked ? 20 : 0;
         });
@@ -322,8 +586,9 @@
     function housekeeping() {
         var now = performance.now();
         for (var i = 0; i < nodes.length; i++) {
-            if (nodes[i].last_hello && now - nodes[i].last_hello > 8000)
+            if (!nodes[i].down && nodes[i].last_hello && now - nodes[i].last_hello > 8000)
                 nodes[i].state.textContent = "silent";
+            show_queues(nodes[i]);      /* keeps the waiting times moving */
         }
         document.getElementById("hub-stats").textContent =
             hub.frames + " frames so far" + (hub.dropped ? ", " + hub.dropped + " lost." : ".");
@@ -332,6 +597,7 @@
     draw_wire();
     for (var i = 1; i <= NODES; i++) nodes.push(make_node(i));
     setup_controls();
-    setInterval(housekeeping, 1000);
+    setInterval(housekeeping, 500);
+    setInterval(paint_flow, 200);
     requestAnimationFrame(animate);
 })();

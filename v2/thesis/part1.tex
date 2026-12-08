@@ -67,7 +67,7 @@ This revision carries the work to its end on a current kernel:
   \code{tinyconfig} and is \resBzImage{} in size.
 \item The chapter on function tests, empty in 1999, now defines \resChecksTotal{} checks
   in seven groups. \resChecksPassed{} of them pass on a three-node cluster.
-\item The same kernel image runs under QEMU and inside a web page, where three nodes and
+\item The same kernel image runs under QEMU and inside a web page, where five nodes and
   the network between them can be watched.
 \end{itemize}
 
@@ -111,7 +111,7 @@ The 2026 nodes are emulated PCs:
   \code{pc} (i440FX), \resNodeMem{}\,MB of memory, a serial port and an NE2000 PCI network
   card. The development machine offers no hardware virtualisation, so QEMU translates the
   guest code (TCG). Each node occupies one core of the host.
-\item \textbf{v86.} The same PC emulated in a web page, three of them side by side. They
+\item \textbf{v86.} The same PC emulated in a web page, five of them side by side. They
   share the single thread of the page. Its NE2000 passes multicast frames only in
   promiscuous mode, so the nodes switch their card to that mode when they start; on a hub
   every frame arrives at every port anyway.
