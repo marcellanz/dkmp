@@ -10,7 +10,7 @@ CFLAGS  += -static -Iinclude
 LDLIBS  += -lpthread
 
 CSD_SRC  := $(wildcard csd/*.c)
-IKCD_SRC := $(wildcard ikcd/*.c)
+IKCD_SRC := $(wildcard ikcd/*.c) csd/csp.c
 CSM_SRC  := $(wildcard csm/*.c) csd/csp.c
 DEMO_SRC := $(wildcard demo/*.c)
 
@@ -24,7 +24,7 @@ $(OUT)/csd: $(CSD_SRC) $(wildcard csd/*.h include/*.h)
 	$(CC) $(CFLAGS) -o $@ $(CSD_SRC) $(LDLIBS) -lm
 	$(STRIP) $@
 
-$(OUT)/ikcd: $(IKCD_SRC) $(wildcard ikcd/*.h include/*.h) csd/csda.h
+$(OUT)/ikcd: $(IKCD_SRC) $(wildcard ikcd/*.h include/*.h) csd/csda.h csd/csp.h
 	$(CC) $(CFLAGS) -o $@ $(IKCD_SRC) $(LDLIBS)
 	$(STRIP) $@
 

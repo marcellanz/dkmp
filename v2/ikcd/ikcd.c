@@ -22,6 +22,10 @@
  * has its own queue, and all requests that concern the same process go to
  * the same worker. A worker sends one request at a time, so the requests
  * of one process arrive in the order the kernel issued them.
+ *
+ * How many queues and workers there are, when a request is repeated and how
+ * many the pending_in queue holds can be changed at any time, see
+ * ikc_config_thread().
  */
 #include <errno.h>
 #include <signal.h>
@@ -34,6 +38,7 @@
 
 #include <arpa/inet.h>
 
+#include "../csd/csp.h"
 #include "../include/cs.h"
 #include "../include/ikc.h"
 #include "ikcbl.h"
@@ -43,16 +48,17 @@
 #include "ikcq.h"
 #include "ikcr.h"
 
-static struct ikc_queue_head ikc_qh_pending_out[IKC_NR_OUT_WORKERS];
+struct ikc_config ikc_config = IKC_CONFIG_DEFAULT;
+
+static struct ikc_queue_head ikc_qh_pending_out[IKC_MAX_WORKERS];
 static struct ikc_queue_head ikc_qh_pending_in;
 static struct ikc_backlog_head ikc_backlog_lst;
 static int ikc_in_sockfd = -1;
 
 /* what the monitor reports */
 static int ikc_monitor;
-static int ikc_out_busy[IKC_NR_OUT_WORKERS];
 static int ikc_in_busy;
-static unsigned int ikc_stat_repeats, ikc_stat_out, ikc_stat_in;
+static unsigned int ikc_stat_repeats, ikc_stat_out, ikc_stat_in, ikc_stat_refused;
 
 /*
  * Free a request and everything that hangs on it.
@@ -181,15 +187,14 @@ static void *ikc_out_request_worker(void *arg)
 
 	for (;;) {
 		/* wait until a new request is queued on the pending_out queue */
-		ikcq_wait_request(queue, &request);
-		ikc_out_busy[thread_id - 1] = 1;
+		ikcq_wait_request(queue, &request, 0);
 		__sync_fetch_and_add(&ikc_stat_out, 1);
 		ikc_send_request(sockfd, request, thread_id, &seq_nbr);
 		ikc_log_debug("out req %d to %s -> status %d\n", request->req,
 			      ikcr_destination(request), request->status);
 		ikc_respond_to_kernel(sockfd, request, thread_id, &seq_nbr);
 		ikc_free_request(request);
-		ikc_out_busy[thread_id - 1] = 0;
+		ikcq_request_done(queue);
 	}
 	return NULL;
 }
@@ -219,7 +224,11 @@ static void *ikc_incoming_request_collector(void *arg)
 		request = ikcr_unpack_incoming_request(&cliaddr, cli_len, packet, n);
 		if (!request)
 			continue;	/* invalid packets are discarded */
-		ikcq_queue_request(&ikc_qh_pending_in, request);
+		if (ikcq_queue_request(&ikc_qh_pending_in, request) < 0) {
+			/* no room: as if it had been lost, the sender repeats it */
+			ikc_stat_refused++;
+			ikc_free_request(request);
+		}
 	}
 	return NULL;
 }
@@ -230,11 +239,11 @@ static void *ikc_incoming_request_collector(void *arg)
 static void *ikc_in_request_worker(void *arg)
 {
 	struct ikc_request *request;
+	int worker = (int)(long)arg;
 
-	(void)arg;
 	for (;;) {
 		/* wait until a new request is queued on the pending_in queue */
-		ikcq_wait_request(&ikc_qh_pending_in, &request);
+		ikcq_wait_request(&ikc_qh_pending_in, &request, worker);
 		if (ikcbl_check_request(&ikc_backlog_lst, request, ikc_in_sockfd) != IKCBL_NEW) {
 			ikc_free_request(request);
 			continue;
@@ -253,17 +262,23 @@ static void *ikc_in_request_worker(void *arg)
  * Thread: the monitor. Twice a second it sends one datagram with the state
  * of the queues and workers to the multicast group of the csd:
  *
- *   | version | IKC_STATS | 0 (16) | node | workers (8) |
- *   per outgoing worker: | waiting (16) | peak (16) | busy (8) |
+ *   | version | IKC_STATS | 0 (16) | node | queues (8) |
+ *   per outgoing queue: | waiting (16) | peak (16) | busy (8) |
  *   | pending_in waiting (16) | peak (16) | busy workers (8) | workers (8) |
  *   | repeated (32) | sent (32) | received (32) | pending in the kernel (16) |
+ *   the settings: | out (8) | repeat, ms (16) | room (16) |
+ *   | refused by a full pending_in (32) |
+ *
+ * There are more queues than the setting says while one that was taken out
+ * of use still holds requests.
  */
 static void *ikc_monitor_thread(void *arg)
 {
 	struct sockaddr_in addr;
 	unsigned char buf[256], ttl = 1;
 	unsigned int v, pending;
-	int sockfd, len, peak, i, n;
+	int len[IKC_MAX_WORKERS], peak[IKC_MAX_WORKERS], busy[IKC_MAX_WORKERS];
+	int in_len, in_peak, in_busy, sockfd, queues, i, n;
 	char line[128];
 	FILE *f;
 
@@ -287,18 +302,23 @@ static void *ikc_monitor_thread(void *arg)
 		PUT16(strlen(ikc_this_node));
 		memcpy(buf + n, ikc_this_node, strlen(ikc_this_node));
 		n += strlen(ikc_this_node);
-		buf[n++] = IKC_NR_OUT_WORKERS;
-		for (i = 0; i < IKC_NR_OUT_WORKERS; i++) {
-			ikcq_look(&ikc_qh_pending_out[i], &len, &peak);
-			PUT16(len);
-			PUT16(peak);
-			buf[n++] = ikc_out_busy[i];
+		queues = ikc_config.out;
+		for (i = 0; i < IKC_MAX_WORKERS; i++) {
+			ikcq_look(&ikc_qh_pending_out[i], &len[i], &peak[i], &busy[i]);
+			if (i >= queues && (len[i] || busy[i]))
+				queues = i + 1;
 		}
-		ikcq_look(&ikc_qh_pending_in, &len, &peak);
-		PUT16(len);
-		PUT16(peak);
+		buf[n++] = queues;
+		for (i = 0; i < queues; i++) {
+			PUT16(len[i]);
+			PUT16(peak[i]);
+			buf[n++] = busy[i];
+		}
+		ikcq_look(&ikc_qh_pending_in, &in_len, &in_peak, &in_busy);
+		PUT16(in_len);
+		PUT16(in_peak);
 		buf[n++] = ikc_in_busy;
-		buf[n++] = IKC_NR_IN_WORKERS;
+		buf[n++] = ikc_config.in;
 		PUT32(ikc_stat_repeats);
 		PUT32(ikc_stat_out);
 		PUT32(ikc_stat_in);
@@ -311,10 +331,95 @@ static void *ikc_monitor_thread(void *arg)
 			fclose(f);
 		}
 		PUT16(pending);
+		buf[n++] = ikc_config.out;
+		PUT16(ikc_config.repeat_ms);
+		PUT16(ikc_config.room);
+		PUT32(ikc_stat_refused);
 		sendto(sockfd, buf, n, 0, (struct sockaddr *)&addr, sizeof(addr));
 	}
 #undef PUT16
 #undef PUT32
+	return NULL;
+}
+
+/*
+ * Bring the queues to the settings. Workers are created when they are first
+ * needed; one that is not needed any more finishes its queue and sleeps.
+ */
+static void ikc_apply_config(const struct ikc_config *config)
+{
+	static int out_workers, in_workers;
+	pthread_t tid;
+
+	while (out_workers < config->out &&
+	       !pthread_create(&tid, NULL, ikc_out_request_worker, (void *)(long)(out_workers + 1)))
+		out_workers++;
+	while (in_workers < config->in &&
+	       !pthread_create(&tid, NULL, ikc_in_request_worker, (void *)(long)in_workers))
+		in_workers++;
+	if (!out_workers || !in_workers)
+		ikc_log_exit(IKC_LOG, "unable to create threads\n");
+	ikc_config = *config;
+	if (ikc_config.out > out_workers)	/* no queue without a worker */
+		ikc_config.out = out_workers;
+	if (ikc_config.in > in_workers)
+		ikc_config.in = in_workers;
+	ikcq_configure(&ikc_qh_pending_in, ikc_config.in, ikc_config.room);
+}
+
+static int ikc_setting(const char *settings, const char *name, int min, int max, int dflt)
+{
+	const char *p = strstr(settings, name);
+	int v = p ? atoi(p + strlen(name)) : dflt;
+
+	return v < min ? min : v > max ? max : v;
+}
+
+/*
+ * Thread: once a second, ask the csd of this node for the settings of the
+ * queues. Anybody can change them there:
+ *
+ *   csm node1 set .config.ikcd out=1 repeat=5000
+ *
+ * An answer without a value means the defaults, no answer no change.
+ */
+static void *ikc_config_thread(void *arg)
+{
+	static const struct ikc_config dflt = IKC_CONFIG_DEFAULT;
+	struct sockaddr_in addr;
+	struct ikc_config config;
+	char packet[MAXLINE], settings[VSIZE], type, err;
+	int sockfd, len, n;
+
+	(void)arg;
+	memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_port = htons(CSD_PORT);
+	addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	sockfd = socket(AF_INET, SOCK_DGRAM, 0);
+
+	for (;; sleep(1)) {
+		/* an answer that came too late last time */
+		while (recvfrom(sockfd, packet, sizeof(packet), MSG_DONTWAIT, NULL, NULL) >= 0)
+			;
+		len = csp_pack_dbreq_packet(packet, sizeof(packet), IKC_CONFIG_KEY, NULL, CS_GET);
+		if (sendto(sockfd, packet, len, 0, (struct sockaddr *)&addr, sizeof(addr)) < 0 ||
+		    ikc_sock_read_timeout(sockfd, 1000) <= 0)
+			continue;
+		n = recvfrom(sockfd, packet, sizeof(packet), 0, NULL, NULL);
+		if (n < 0 || csp_unpack_resp_packet(packet, n, &type, &err, settings,
+						    sizeof(settings)) < 0)
+			continue;
+		config.out = ikc_setting(settings, "out=", 1, IKC_MAX_WORKERS, dflt.out);
+		config.in = ikc_setting(settings, "in=", 1, IKC_MAX_WORKERS, dflt.in);
+		config.repeat_ms = ikc_setting(settings, "repeat=", 100, 10000, dflt.repeat_ms);
+		config.room = ikc_setting(settings, "room=", 0, 1000, dflt.room);
+		if (memcmp(&config, &ikc_config, sizeof(config))) {
+			ikc_apply_config(&config);
+			ikc_log_err(IKC_LOG, "out=%d in=%d repeat=%d room=%d\n", ikc_config.out,
+				    ikc_config.in, ikc_config.repeat_ms, ikc_config.room);
+		}
+	}
 	return NULL;
 }
 
@@ -330,6 +435,21 @@ static unsigned int ikc_conversation(const struct ikc_request *request)
 	case IKC_SIGNAL_REQ:		return request->u.sig.pid;
 	}
 	return 0;
+}
+
+/*
+ * The queue for a request: the one that still holds a request about the
+ * same process, so that they stay in order when the number of queues is
+ * changed, and otherwise one after the other by process.
+ */
+static struct ikc_queue_head *ikc_out_queue(unsigned int conversation)
+{
+	int i;
+
+	for (i = 0; i < IKC_MAX_WORKERS; i++)
+		if (ikcq_has_conversation(&ikc_qh_pending_out[i], conversation))
+			return &ikc_qh_pending_out[i];
+	return &ikc_qh_pending_out[conversation % ikc_config.out];
 }
 
 /*
@@ -390,8 +510,8 @@ static int ikc_get_request_from_kernel(void)
 			ikcc_forget(request->u.exit.r_pid);
 
 		/* inform a working thread to process the queued request */
-		ikcq_queue_request(&ikc_qh_pending_out[ikc_conversation(request) %
-						       IKC_NR_OUT_WORKERS], request);
+		request->conversation = ikc_conversation(request);
+		ikcq_queue_request(ikc_out_queue(request->conversation), request);
 	}
 }
 
@@ -457,18 +577,15 @@ int main(int argc, char **argv)
 		ikc_log_exit(IKC_LOG, "unable to bind port %d: %s\n", IKC_PORT, strerror(errno));
 
 	ikcq_init(&ikc_qh_pending_in);
-	for (i = 0; i < IKC_NR_OUT_WORKERS; i++)
+	for (i = 0; i < IKC_MAX_WORKERS; i++)
 		ikcq_init(&ikc_qh_pending_out[i]);
 	ikcbl_init_bl(&ikc_backlog_lst);
 	ikcc_init();
 
 	/* create threads */
 	pthread_create(&tid, NULL, ikc_incoming_request_collector, NULL);
-	for (i = 0; i < IKC_NR_IN_WORKERS; i++)
-		pthread_create(&tid, NULL, ikc_in_request_worker, NULL);
-	for (i = 0; i < IKC_NR_OUT_WORKERS; i++)
-		pthread_create(&tid, NULL, ikc_out_request_worker, (void *)(long)(i + 1));
-
+	ikc_apply_config(&(struct ikc_config)IKC_CONFIG_DEFAULT);
+	pthread_create(&tid, NULL, ikc_config_thread, NULL);
 	if (ikc_monitor)
 		pthread_create(&tid, NULL, ikc_monitor_thread, NULL);
 

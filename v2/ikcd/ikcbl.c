@@ -17,8 +17,8 @@
  * A node that was restarted counts from somewhere else, and to us that looks
  * old in one half of all cases. A request cannot be under way for long,
  * though: if the thread has been silent for IKC_LATE_MAX seconds, the number
- * is not late but the first one of a new life. The sender repeats its request
- * every second, so it gets through even if the node was back faster.
+ * is not late but the first one of a new life. The sender repeats its request,
+ * so it gets through even if the node was back faster.
  */
 #include <stdlib.h>
 #include <sys/socket.h>

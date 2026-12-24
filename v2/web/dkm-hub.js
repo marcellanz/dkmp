@@ -16,6 +16,9 @@
  * sizes, so it can be drawn the way the thesis draws packet formats. The
  * hub also keeps book on requests that have not been answered yet.
  *
+ * The page is a small machine on this network, too: 10.0.0.254, which can
+ * set a value in the csd of a node (Hub.csd_set), as csm does.
+ *
  * Works in the browser (global DkmHub) and under Node.js (module.exports).
  */
 (function (root, factory) {
@@ -111,9 +114,13 @@
         return b[off] + "." + b[off + 1] + "." + b[off + 2] + "." + b[off + 3];
     }
 
+    /* the page's own addresses */
+    var PAGE_MAC = [0x00, 0x22, 0x15, 0x00, 0x00, 0xfe], PAGE_IP = [10, 0, 0, 254];
+
     /* 10.0.0.N is nodeN in the demo network */
     function node_of(ip) {
         var m = /^10\.0\.0\.(\d+)$/.exec(ip);
+        if (m && m[1] === "254") return "this page";
         return m ? "node" + m[1] : ip;
     }
 
@@ -264,6 +271,9 @@
         pkt.sent = r.u32();
         pkt.received = r.u32();
         pkt.kernel_pending = r.u16();
+        pkt.config = { out: r.u8(), repeat: r.u16(), room: r.u16() };
+        pkt.config["in"] = pkt.inq.workers;
+        pkt.refused = r.u32();
         return pkt;
     }
 
@@ -330,6 +340,48 @@
         if (i >= 0) this.ports.splice(i, 1);
     };
 
+    function put16(list, v) {
+        list.push(v >> 8 & 255, v & 255);
+    }
+
+    /* a request of the page to the csd of node n: set key to value */
+    function csd_set_frame(n, key, value) {
+        var data = [2, 2, 1], ip = [], i, sum = 0;      /* version, CS_REQ, CS_SET */
+        [key, value].forEach(function (s) {
+            put16(data, s.length);
+            for (i = 0; i < s.length; i++) data.push(s.charCodeAt(i));
+        });
+        ip.push(0x45, 0);
+        put16(ip, 28 + data.length);
+        ip.push(0, 0, 0x40, 0, 64, 17, 0, 0);
+        ip = ip.concat(PAGE_IP, [10, 0, 0, n]);
+        for (i = 0; i < 20; i += 2) sum += ip[i] << 8 | ip[i + 1];
+        while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
+        ip[10] = ~sum >> 8 & 255;
+        ip[11] = ~sum & 255;
+        put16(ip, CSD_PORT + 10000);
+        put16(ip, CSD_PORT);
+        put16(ip, 8 + data.length);
+        put16(ip, 0);                                   /* no UDP checksum */
+        /* to the broadcast address: whoever has the IP address takes it */
+        return new Uint8Array([255, 255, 255, 255, 255, 255].concat(PAGE_MAC, [8, 0], ip, data));
+    }
+
+    Hub.prototype.csd_set = function (n, key, value) {
+        this.forward(null, csd_set_frame(n, key, value));
+    };
+
+    /* the page's part in ARP, so that the csd's can answer it */
+    Hub.prototype.answer_arp = function (from, b) {
+        var i, reply;
+        if (!from || b.length < 42 || b[12] !== 8 || b[13] !== 6 || b[21] !== 1) return;
+        for (i = 0; i < 4; i++) if (b[38 + i] !== PAGE_IP[i]) return;
+        reply = Array.prototype.slice.call(b, 6, 12).concat(PAGE_MAC, [8, 6, 0, 1, 8, 0, 6, 4, 0, 2],
+            PAGE_MAC, PAGE_IP, Array.prototype.slice.call(b, 22, 32));
+        while (reply.length < 60) reply.push(0);
+        from.emulator.bus.send("net0-receive", new Uint8Array(reply));
+    };
+
     Hub.prototype.on_packet = function (fn) {
         this.listeners.push(fn);
     };
@@ -348,13 +400,14 @@
                 pkt.repeat = w.repeats;
             } else {
                 this.waiting[key] = { node: pkt.src, to: pkt.dst, thread: pkt.thread, kind: pkt.kind,
-                                      since: now, repeats: 0, detail: pkt.detail };
+                                      since: now, repeats: 0, request: pkt };
             }
         } else if (!pkt.lost) {
             key = pkt.dst + ":" + pkt.request_id;
             w = this.waiting[key];
             if (w) {
                 pkt.rtt = now - w.since;
+                pkt.request = w.request;        /* what this is the response to */
                 delete this.waiting[key];
             }
         }
@@ -371,10 +424,11 @@
     Hub.prototype.forward = function (from, frame) {
         var pkt, i;
         var now = typeof performance !== "undefined" ? performance.now() : Date.now();
-        if (from.down) return;       /* a crashed machine says nothing */
+        if (from && from.down) return;      /* a crashed machine says nothing */
         pkt = decode(frame);
         this.frames++;
-        from.sent++;                 /* frames this machine has put on its cable */
+        if (from) from.sent++;       /* frames this machine has put on its cable */
+        this.answer_arp(from, frame);
         if (pkt) {
             pkt.lost = pkt.proto === "ikc" && this.drop_percent > 0 &&
                 Math.random() * 100 < this.drop_percent;

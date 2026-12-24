@@ -153,7 +153,7 @@ int ikcr_proceed_outgoing_request(int sockfd, struct ikc_request *request,
 
 	/* wait for the response to this very request */
 	for (;;) {
-		if (ikc_sock_read_timeout(sockfd, IKC_RESP_TIMEOUT_MS) <= 0)
+		if (ikc_sock_read_timeout(sockfd, ikc_config.repeat_ms) <= 0)
 			return -1;
 		n = recvfrom(sockfd, packet, sizeof(packet), 0, NULL, NULL);
 		if (n < 0)
