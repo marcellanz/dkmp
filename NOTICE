@@ -1,0 +1,53 @@
+DKM on Linux 7.4 (this directory)
+=================================
+
+Copyright (C) 1999-2000, 2026 Marcel Lanz
+
+The daemons (csd, ikcd, csm), the demo programs, the scripts and the browser
+demo are a port and continuation of the 1999 DKM sources in ../src, which are
+licensed under the GNU General Public License, version 2 or (at your option)
+any later version. The same licence applies here; see LICENSE.
+
+The kernel change (kernel/linux-7.4_dkm.patch, kernel/new-files/) is licensed
+like the Linux kernel it modifies: GPL-2.0, with the system call exception
+for the user-space interface header include/uapi/linux/dkm.h (a copy of
+which is include/linux/dkm.h here).
+
+The 2026 revision was written with the assistance of Claude (Anthropic).
+
+
+Binaries and third-party files in this directory
+------------------------------------------------
+
+web/images/bzImage
+    Linux kernel, GPL-2.0. Built from https://git.kernel.org/torvalds/linux
+    at commit 36727e33dc6a7655d52370afb22696a0b418d70c (7.4-rc6) with
+    kernel/linux-7.4_dkm.patch applied and the configuration
+    "make ARCH=i386 tinyconfig" plus kernel/dkm_tiny.config. scripts/setup.sh
+    and scripts/build.sh reproduce it.
+
+web/images/initramfs.cpio.gz
+    Built by scripts/build.sh from rootfs/ and contains:
+    - the programs of this directory, statically linked against
+      musl 1.2.5 (MIT licence, Copyright (C) 2005-2020 Rich Felker et al.,
+      https://musl.libc.org/), taken from Debian's musl-dev package;
+    - BusyBox 1.35.0 (GPL-2.0), the unmodified binary
+      https://busybox.net/downloads/binaries/1.35.0-i686-linux-musl/busybox ;
+      source: https://busybox.net/downloads/busybox-1.35.0.tar.bz2
+
+web/vendor/v86/
+    v86 0.5.494, x86 emulator, BSD-2-Clause, Copyright (c) 2012 The v86
+    contributors. Unmodified files from the npm package; see
+    web/vendor/v86/LICENSE. Source: https://github.com/copy/v86
+
+web/vendor/bios/
+    seabios.bin and vgabios.bin as distributed in the v86 repository
+    (https://github.com/copy/v86/tree/master/bios). SeaBIOS is licensed under
+    the GNU LGPL version 3 (web/vendor/bios/COPYING.LESSER, which supplements
+    the GNU GPL version 3, https://www.gnu.org/licenses/gpl-3.0.txt);
+    source: https://www.seabios.org/ . The VGA BIOS is the Bochs/Plex86
+    LGPL VGABios; source: https://www.nongnu.org/vgabios/
+
+web/vendor/xterm/
+    xterm.js 6.0.0, MIT licence; see web/vendor/xterm/LICENSE.
+    Source: https://github.com/xtermjs/xterm.js
