@@ -1,34 +1,37 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
- * dkm-rain.js: green falling symbols behind the page, as busy as the network.
+ * dkm-rain.js: green falling symbols behind the page, busier with the network.
  *
- * The window is divided into one band per node, node1 on the left. The more
- * its kernel says to the others, the more columns of its band are alive, and
- * the brighter and faster they fall; the band of a crashed node goes dark.
+ * The window is divided into one band per node, node1 on the left. Something
+ * falls in it as long as the node lives. The more its kernel says to the
+ * others, the more columns join in, the more drops there are in each, and the
+ * brighter and faster they fall; the band of a crashed node goes dark.
  * dkm-demo.js calls DkmRain.rates() once a second with the requests and
  * responses each ikcd has sent per second.
  *
- * Drawn on one fixed canvas at a few frames per second, so it takes next to
+ * Drawn on one fixed canvas some ten times per second, so it takes next to
  * nothing from the emulators that share the page's thread. People who ask
  * their system for reduced motion get a still picture.
  */
 (function () {
     "use strict";
 
-    var RGB = "40,200,110";
+    var GREEN = [40, 200, 110], HEAD = [190, 255, 215];
     var SYMBOLS = "01<>[]{}/\\|=+-*#%&$@:;.dkmctl".split("").concat(
         "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ".split(""));
     var CELL = 18;              /* px per symbol */
     var INTERVAL = 90;          /* ms between steps */
     var NODES = 5;
     var BUSY = 40;              /* packets/s at which a band is at its fullest */
+    var QUIET = 0.3;            /* how busy a band looks when its node says nothing */
+    var DROPS = 4;              /* most drops in one column */
 
     var canvas = document.createElement("canvas");
     canvas.id = "rain";
     canvas.setAttribute("aria-hidden", "true");
     document.body.insertBefore(canvas, document.body.firstChild);
     var ctx = canvas.getContext("2d");
-    var columns = [], level = [], target = [];
+    var columns = [], level = [], target = [], surface_colour = surface();
     var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     for (var n = 0; n < NODES; n++) level[n] = target[n] = 0;
@@ -37,40 +40,94 @@
         return getComputedStyle(document.documentElement).getPropertyValue("--surface-0").trim() || "#111";
     }
 
+    function rows() {
+        return Math.ceil(window.innerHeight / CELL);
+    }
+
+    /* the first one always falls, the others only from some level on */
+    function drops() {
+        var list = [], d;
+        for (d = 0; d < DROPS; d++)
+            list.push({ y: Math.random() * rows(), last: "", rank: d ? (d - 1 + Math.random()) / (DROPS - 1) - 0.1 : 0 });
+        return list;
+    }
+
+    /* a colour, so much of it, on the ground of the page */
+    function shade(rgb, part) {
+        return "rgb(" + rgb.map(function (v) { return Math.round(12 + (v - 12) * part); }).join() + ")";
+    }
+
     function resize() {
         var ratio = Math.min(window.devicePixelRatio || 1, 2);
         canvas.width = Math.floor(window.innerWidth * ratio);
         canvas.height = Math.floor(window.innerHeight * ratio);
         ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
         columns = [];
+        /* spread over the whole height, so that it rains from the start */
         for (var i = 0; i < Math.ceil(window.innerWidth / CELL); i++)
-            columns.push({ y: Math.floor(Math.random() * -60), rank: Math.random() });
-        ctx.fillStyle = surface();
+            columns.push({ rank: Math.random(), pace: 0.7 + 0.6 * Math.random(), drops: drops() });
+        ctx.fillStyle = surface_colour;
         ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
     }
 
-    function step() {
-        var h = window.innerHeight, i, n, c, a;
-        for (n = 0; n < NODES; n++)
-            level[n] += (target[n] - level[n]) * 0.08;      /* no jumps */
+    /* from QUIET to 1; the level of a restarted node gets to 0 from below */
+    function look(n) {
+        return QUIET + (1 - QUIET) * Math.max(0, level[n]);
+    }
+
+    /* a symbol in place of what is still to be seen there */
+    function put(symbol, x, y, colour) {
+        ctx.fillStyle = surface_colour;
+        ctx.fillRect(x - 3, (y - 1) * CELL + 4, CELL, CELL);
+        ctx.fillStyle = colour;
+        ctx.fillText(symbol, x, y * CELL);
+    }
+
+    /* let a drop fall by so many rows: a bright symbol in front, green ones behind it */
+    function fall(drop, x, by, a, green, head) {
+        var y = Math.floor(drop.y), end;
+        drop.y += by;
+        end = Math.floor(drop.y);
+        if (y === end) return;
+        if (drop.last) put(drop.last, x, y, green);
+        while (++y <= end) {
+            drop.last = SYMBOLS[Math.floor(Math.random() * SYMBOLS.length)];
+            put(drop.last, x, y, y === end ? head : green);
+        }
+        if (drop.y > rows() && Math.random() < 0.15 + 0.3 * a) {
+            drop.y = -Math.random() * (16 - 10 * a);
+            drop.last = "";
+        }
+    }
+
+    /* one step; "time" is how many intervals have gone by: the emulators often hold up the timer */
+    function step(time) {
+        var i, n, c, a, green = [], head = [];
+        for (n = 0; n < NODES; n++) {
+            level[n] += (target[n] - level[n]) * (1 - Math.pow(0.92, time));    /* no jumps */
+            a = look(n);
+            green[n] = shade(GREEN, 0.5 + 0.5 * a);
+            head[n] = shade(HEAD, 0.45 + 0.55 * a);
+        }
         /* fade what is there towards the page background: that is the trail */
-        ctx.globalAlpha = 0.14;
-        ctx.fillStyle = surface();
-        ctx.fillRect(0, 0, window.innerWidth, h);
+        ctx.globalAlpha = 1 - Math.pow(0.9, time);
+        ctx.fillStyle = surface_colour;
+        ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
         ctx.globalAlpha = 1;
+        /* rounding would take it a little below the background: put() would show as boxes */
+        ctx.globalCompositeOperation = "lighten";
+        ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+        ctx.globalCompositeOperation = "source-over";
         ctx.font = "14px ui-monospace, Menlo, Consolas, monospace";
         for (i = 0; i < columns.length; i++) {
             c = columns[i];
-            a = level[Math.min(NODES - 1, Math.floor(i * NODES / columns.length))];
-            /* a quiet node has few columns; a column that dies fades out */
-            if (a < 0 || c.rank > 0.2 + 0.8 * a) continue;
-            if (c.y > 0) {
-                ctx.fillStyle = "rgba(" + RGB + "," + (0.25 + 0.75 * a).toFixed(2) + ")";
-                ctx.fillText(SYMBOLS[Math.floor(Math.random() * SYMBOLS.length)], i * CELL + 3, c.y * CELL);
-            }
-            c.y += Math.random() < 0.5 + a / 2 ? 1 : 0;
-            if (c.y * CELL > h && Math.random() > 0.96 - 0.3 * a)
-                c.y = Math.floor(Math.random() * -30);
+            n = Math.min(NODES - 1, Math.floor(i * NODES / columns.length));
+            if (level[n] < -0.05) continue;                 /* crashed: what is left fades out */
+            a = look(n);
+            if (c.rank > 0.75 + 0.25 * a) continue;
+            c.drops.forEach(function (d) {
+                if (d.rank <= a) fall(d, i * CELL + 3, time * c.pace * (0.7 + 0.7 * a), a, green[n], head[n]);
+            });
         }
     }
 
@@ -86,14 +143,17 @@
 
     window.addEventListener("resize", function () {
         resize();
-        if (still) for (var i = 0; i < 60; i++) step();
+        if (still) for (var i = 0; i < 60; i++) step(1);
     });
     resize();
     if (still) {
-        for (var i = 0; i < 60; i++) step();
+        for (var i = 0; i < 60; i++) step(1);
     } else {
+        var before = performance.now();
         setInterval(function () {
-            if (!document.hidden && !document.body.classList.contains("reading")) step();
+            var now = performance.now(), time = Math.min(5, (now - before) / INTERVAL);
+            before = now;
+            if (!document.hidden && !document.body.classList.contains("reading")) step(time);
         }, INTERVAL);
     }
 })();

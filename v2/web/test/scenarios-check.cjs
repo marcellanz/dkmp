@@ -43,6 +43,32 @@ class Part {
     text(n) { return this.page.evaluate(i => DkmDemo.nodes[i].text, n - 1); }
     status() { return this.page.$eval("#status", e => e.dataset.state + ": " + e.innerText); }
     levels() { return this.page.evaluate(() => DkmRain.level.map(v => +v.toFixed(2))); }
+    // what is seen of the rain in each band, over two seconds: how much green
+    // there is (0 to 255), and how much of it changes between two looks
+    rain() {
+        return this.page.evaluate(async () => {
+            const c = document.getElementById("rain"), look = () => {
+                const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+                const s = [];
+                for (let y = 0; y < c.height; y += 3)
+                    for (let x = 0; x < c.width; x++) s.push(d[(y * c.width + x) * 4 + 1]);
+                return s;
+            };
+            const green = [0, 0, 0, 0, 0], moved = [0, 0, 0, 0, 0], ground = 17, LOOKS = 5;
+            let old = look();
+            for (let k = 0; k < LOOKS; k++) {
+                await new Promise(r => setTimeout(r, 400));
+                const now = look(), per = now.length / 5 * LOOKS;
+                now.forEach((v, i) => {
+                    const band = Math.min(4, Math.floor((i % c.width) * 5 / c.width));
+                    green[band] += Math.max(0, v - ground - 6) / per;
+                    if (Math.abs(v - old[i]) > 12) moved[band] += 100 / per;
+                });
+                old = now;
+            }
+            return { green: green.map(v => +v.toFixed(1)), moved: moved.map(v => +v.toFixed(1)) };
+        });
+    }
     shot(name) { return this.page.screenshot({ path: SHOTS + "/" + name + ".png" }); }
 
     async run(name) {
@@ -76,6 +102,11 @@ class Part {
 const PARTS = {
     async remote(p) {
         await p.open();
+        await p.wait(() => !document.querySelector(".scenario button").disabled, 120000);
+        await sleep(3000);
+        const quiet = await p.rain();
+        p.check("the rain falls in every band although nothing runs", Math.min(...quiet.moved) > 1, JSON.stringify(quiet));
+        await p.shot("quiet");
         await p.run("remote");
         await p.done();
         p.check("matrix runs on node2 for node1", /on node2 \(distributed from node1\)/.test(
@@ -84,6 +115,10 @@ const PARTS = {
         const l = await p.levels();
         p.check("the rain is denser for the two nodes that talk", Math.min(l[0], l[1]) > Math.max(l[2], l[3], l[4]) + 0.3,
                 JSON.stringify(l));
+        const busy = await p.rain();
+        p.check("and it can be seen: half as much green again as the others",
+                Math.min(busy.green[0], busy.green[1]) > 1.5 * Math.max(...busy.green.slice(2)), JSON.stringify(busy));
+        p.lines.push("     quiet " + JSON.stringify(quiet) + "\n     busy  " + JSON.stringify(busy));
         const seen = await p.page.evaluate(() => ["wire", "pktflow", "terminals"].map(id => {
             const r = document.getElementById(id).getBoundingClientRect();
             return r.top > 0 && r.top + 150 < innerHeight;
@@ -218,6 +253,8 @@ const PARTS = {
         await p.step("orphaned shadow tasks");
         p.check("the restarted nodes run programs again",
                 await p.page.evaluate(() => DkmDemo.nodes.every(n => n.ready && !n.down)));
+        const again = await p.rain();
+        p.check("and it rains in their bands again", Math.min(...again.moved) > 1, JSON.stringify(again));
         await p.shot("crash-back");
         await p.done();
         const left = await p.page.evaluate(async () => {

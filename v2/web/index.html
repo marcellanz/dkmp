@@ -43,7 +43,7 @@ p { margin: 0 0 10px; max-width: 78ch; }
 a { color: var(--accent); }
 section { margin-top: 22px; }
 .card {
-  background: color-mix(in srgb, var(--surface-1) 78%, transparent);
+  background: color-mix(in srgb, var(--surface-1) 75%, transparent);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 14px 16px;
@@ -401,8 +401,8 @@ main #cluster { scroll-margin-top: calc(var(--controls-height, 60px) + 10px); }
       <dt>Consoles</dt><dd>Real shells on the five machines. Click one and type.</dd>
       <dt>Queues</dt><dd>Requests waiting inside each ikcd. A worker repeats an unanswered request, and
         everything queued behind it waits. The settings above them change all five nodes while they run.</dd>
-      <dt>Background</dt><dd>The symbols fall in five bands, node1 on the left to node5 on the right. The more a
-        node's kernel says to the others, the denser, brighter and faster its band falls. A crashed node's band
+      <dt>Background</dt><dd>The symbols fall in five bands, node1 on the left to node5 on the right. They always
+        fall. The more a node's kernel says to the others, the denser, brighter and faster its band falls. A crashed node's band
         goes dark.</dd>
       <dt>Limits</dt><dd>Nobody tells a shadow task that the node running its program has died: it waits forever
         and has to be removed with <code>kill -9</code>. All five machines share one thread of
