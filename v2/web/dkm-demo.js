@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
- * dkm-demo.js: the browser demo. Three v86 machines boot the DKM kernel,
+ * dkm-demo.js: the browser demo. Five v86 machines boot the DKM kernel,
  * dkm-hub.js connects their network cards, and this file shows what goes
  * over the wire: the load of each node, the queues inside each ikcd, every
  * request between the kernels, and one packet at a time field by field.
@@ -22,7 +22,11 @@
     var hub = new DkmHub.Hub();
     var t0 = performance.now();
     var nodes = [];
-    var tasks = {};             /* "node2:57" -> origin node of a distributed process */
+    /*
+     * Programs running away from home, by shadow task: "node1:57" ->
+     * { origin, remote, orphan }. An orphan's remote node has crashed.
+     */
+    var tasks = {};
     var selected_row = null;    /* the line of the list whose packet is held in the flow */
 
     function el(tag, attrs, text) {
@@ -106,9 +110,23 @@
             disable_mouse: true,
             disable_speaker: true,
         });
+        /*
+         * A network card keeps its address when the machine is restarted.
+         * v86 draws a new one at every boot, and the other nodes would go on
+         * sending to the old one until their ARP entry expired.
+         */
+        var emu = node.emu;
+        emu.add_listener("emulator-loaded", function () {
+            var nic = emu.v86.cpu.devices.net, mac = [0x00, 0x22, 0x15, 0x00, 0x00, node.id];
+            for (var i = 0; i < 6; i++) {
+                nic.mac[i] = mac[i];
+                nic.memory[i << 1] = nic.memory[i << 1 | 1] = mac[i];
+            }
+        });
         var tail = "";
         node.emu.add_listener("serial0-output-byte", function (byte) {
             node.pending.push(byte);
+            node.text = (node.text + String.fromCharCode(byte)).slice(-20000);
             if (!node.ready) {
                 tail = (tail + String.fromCharCode(byte)).slice(-40);
                 if (tail.indexOf("ready") >= 0) {
@@ -125,7 +143,7 @@
     function make_node(i) {
         var name = "node" + i;
         var colour = "var(--node-" + i + ")";
-        var node = { id: i, name: name, colour: colour, ready: false, last_hello: 0, pending: [],
+        var node = { id: i, name: name, colour: colour, ready: false, last_hello: 0, pending: [], text: "", talk: 0,
                      stats: null, sent_total: 0 };
 
         var card = el("div", { "class": "card", style: "--c:" + colour });
@@ -166,6 +184,8 @@
         node.runnable = fact("runnable now");
         node.hosted = fact("run here for others");
         node.shadows = fact("shadow tasks");
+        node.orphans = el("span", { "class": "orphans" }, "");
+        facts.appendChild(node.orphans);
         card.appendChild(facts);
         document.getElementById("cluster").appendChild(card);
 
@@ -208,11 +228,16 @@
             node.sent_total += node.port.sent;
             hub.detach(node.port);
             node.emu.destroy();
+            lose_tasks(node);
             node.ready = false;
             node.stats = null;
             node.state.textContent = "crashed";
             node.state.className = "node-state down";
             node.card.classList.add("down");
+            node.load = 0;
+            node.value.textContent = "–";
+            node.fill.style.width = "0";
+            node.runnable.textContent = "–";
             node.badge.className = "badge jam";
             node.badge.textContent = "\u2715 crashed";
             node.crash.textContent = "restart";
@@ -480,6 +505,7 @@
         if (!node) return;
         node.last_hello = performance.now();
         if (node.ready && !node.down) node.state.textContent = "up";
+        node.load = pkt.loadavg1;
         node.value.textContent = pkt.loadavg1.toFixed(2);
         node.fill.style.width = Math.min(100, pkt.loadavg1 / LOAD_SCALE * 100) + "%";
         node.meter.setAttribute("aria-valuenow", pkt.loadavg1.toFixed(2));
@@ -489,16 +515,37 @@
     }
 
     function count_tasks() {
-        var hosted = {}, shadows = {};
-        for (var key in tasks) {
-            var remote = key.split(":")[0];
-            hosted[remote] = (hosted[remote] || 0) + 1;
-            shadows[tasks[key]] = (shadows[tasks[key]] || 0) + 1;
+        nodes.forEach(function (node) {
+            var hosted = 0, shadows = 0, orphans = 0;
+            for (var key in tasks) {
+                if (tasks[key].origin === node.name) {
+                    shadows++;
+                    if (tasks[key].orphan) orphans++;
+                } else if (tasks[key].remote === node.name && !tasks[key].orphan) {
+                    hosted++;
+                }
+            }
+            node.hosted.textContent = hosted;
+            node.shadows.textContent = shadows;
+            node.orphans.textContent = orphans ? "\u26a0 " + orphans + (orphans === 1 ? " waits" : " wait") +
+                " for a program that died with its node" : "";
+        });
+    }
+
+    /*
+     * A node has crashed: its own shadow tasks are gone, and those the
+     * others keep for programs that ran on it wait for nothing. What it had
+     * asked for and not been answered is forgotten, too.
+     */
+    function lose_tasks(node) {
+        var key;
+        for (key in tasks) {
+            if (tasks[key].origin === node.name) delete tasks[key];
+            else if (tasks[key].remote === node.name) tasks[key].orphan = true;
         }
-        for (var i = 0; i < nodes.length; i++) {
-            nodes[i].hosted.textContent = hosted[nodes[i].name] || 0;
-            nodes[i].shadows.textContent = shadows[nodes[i].name] || 0;
-        }
+        for (key in hub.waiting)
+            if (hub.waiting[key].node === node.name) delete hub.waiting[key];
+        count_tasks();
     }
 
     function who(name) {
@@ -552,11 +599,16 @@
         }
         add_dot(pkt);
         log_packet(pkt);
+        node = node_by_name(pkt.src);
+        if (node) node.talk++;
         if (pkt.lost) return;
-        if (pkt.kind === "PROC_GO_REQ" && pkt.go) {
-            tasks[pkt.dst + ":" + pkt.r_pid] = pkt.src;
+        node = node_by_name(pkt.dst);
+        if (pkt.kind === "PROC_GO_REQ" && pkt.go && node && !node.down) {
+            tasks[pkt.src + ":" + pkt.o_pid] = { origin: pkt.src, remote: pkt.dst, orphan: false };
         } else if (pkt.kind === "EXIT_REQ") {
-            delete tasks[pkt.src + ":" + pkt.r_pid];
+            delete tasks[pkt.dst + ":" + pkt.o_pid];
+        } else if (pkt.kind === "SIGNAL_REQ" && pkt.sig === 9) {
+            delete tasks[pkt.src + ":" + pkt.o_pid];     /* a shadow task was killed */
         }
         count_tasks();
     });
@@ -611,8 +663,9 @@
     var rate_history = [];
 
     function show_rates() {
-        var now = performance.now(), i, total = 0, old, rate;
-        var sample = { t: now, sent: nodes.map(function (n) { return n.sent_total + (n.down ? 0 : n.port.sent); }) };
+        var now = performance.now(), i, total = 0, old, rate, rates = [];
+        var sample = { t: now, sent: nodes.map(function (n) { return n.sent_total + (n.down ? 0 : n.port.sent); }),
+                       talk: nodes.map(function (n) { return n.talk; }) };
         rate_history.push(sample);
         while (rate_history.length > 3) rate_history.shift();
         old = rate_history[0];
@@ -620,8 +673,15 @@
         for (i = 0; i < nodes.length; i++) {
             rate = (sample.sent[i] - old.sent[i]) * 1000 / (now - old.t);
             total += rate;
+            /*
+             * The background shows what the kernels say to each other. The
+             * csd's ask each other for their data all the time, some 20
+             * frames per second even when nothing runs: that is left out.
+             */
+            rates.push(nodes[i].down ? -1 : (sample.talk[i] - old.talk[i]) * 1000 / (now - old.t));
             rate_labels[i].textContent = nodes[i].down ? "cable dead" : rate.toFixed(rate < 10 ? 1 : 0) + " packets/s";
         }
+        if (window.DkmRain) DkmRain.rates(rates);
         rate_total.textContent = total.toFixed(total < 10 ? 1 : 0) + " packets/s in all";
     }
 
@@ -635,6 +695,30 @@
         document.getElementById("hub-stats").textContent =
             hub.frames + " frames so far" + (hub.dropped ? ", " + hub.dropped + " lost." : ".");
     }
+
+    /* what the guided use cases (dkm-scenarios.js) need */
+    window.DkmDemo = {
+        nodes: nodes,
+        hub: hub,
+        tasks: function () {
+            return Object.keys(tasks).map(function (key) { return tasks[key]; });
+        },
+        power: function (i, on) {
+            var node = nodes[i - 1];
+            if (on === !!node.down) crash_or_restart(node);
+        },
+        send: function (i, text) {
+            var node = nodes[i - 1];
+            if (!node.down) node.emu.serial0_send(text);
+        },
+        lossy: function (on) {
+            document.getElementById("lossy").checked = on;
+            hub.drop_percent = on ? 20 : 0;
+        },
+        placement: function (name) {
+            document.getElementById("placement").value = name;
+        },
+    };
 
     draw_wire();
     for (var i = 1; i <= NODES; i++) nodes.push(make_node(i));

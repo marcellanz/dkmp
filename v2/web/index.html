@@ -34,7 +34,7 @@ body {
   font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 /* the falling symbols of dkm-rain.js, kept well in the background */
-#rain { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; opacity: .5; pointer-events: none; }
+#rain { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
 main { max-width: 1800px; margin: 0 auto; padding: 20px 24px 48px; }
 h1 { font-size: 22px; margin: 0 0 4px; }
 h2 { font-size: 15px; margin: 0 0 10px; }
@@ -43,7 +43,7 @@ p { margin: 0 0 10px; max-width: 78ch; }
 a { color: var(--accent); }
 section { margin-top: 22px; }
 .card {
-  background: color-mix(in srgb, var(--surface-1) 90%, transparent);
+  background: color-mix(in srgb, var(--surface-1) 78%, transparent);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 14px 16px;
@@ -70,10 +70,6 @@ section { margin-top: 22px; }
 .controls button:hover:not(:disabled) { border-color: var(--accent); }
 .controls button:disabled { opacity: .5; cursor: default; }
 .controls label { display: inline-flex; gap: 6px; align-items: center; color: var(--text-secondary); }
-.rainpick { display: inline-flex; gap: 4px; align-items: center; color: var(--text-secondary); }
-.controls .rainpick button { padding: 4px 9px; font-size: 13px; display: inline-flex; gap: 5px; align-items: center; }
-.rainpick button[aria-pressed="true"] { border-color: var(--text-primary); }
-.rainpick i { width: 10px; height: 10px; border-radius: 50%; background: var(--rc); display: inline-block; }
 .controls .sep { width: 1px; align-self: stretch; background: var(--border); margin: 0 4px; }
 
 /* cluster overview */
@@ -101,6 +97,8 @@ section { margin-top: 22px; }
   display: grid; grid-template-columns: repeat(3, auto); gap: 2px 14px;
   margin-top: 10px; font-size: 13px; color: var(--text-secondary);
 }
+.facts .orphans { grid-column: 1 / -1; color: var(--critical); }
+.facts .orphans:empty { display: none; }
 .facts b { color: var(--text-primary); font-variant-numeric: tabular-nums; font-weight: 600; }
 
 /* the wire */
@@ -113,7 +111,7 @@ section { margin-top: 22px; }
 .wire-caption { color: var(--text-secondary); font-size: 13px; margin: 6px 0 0; }
 
 /* inside the ikcd: queues and workers */
-.queues { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 18px 28px; }
+.queues { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(430px, 100%), 1fr)); gap: 18px 28px; }
 .qnode-head { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-bottom: 8px; }
 .badge { margin-left: auto; font-weight: 600; font-size: 12px; padding: 2px 8px; border-radius: 10px;
          border: 1px solid var(--border); color: var(--text-secondary); white-space: nowrap; }
@@ -173,7 +171,8 @@ button.mini[aria-pressed="true"] { border-color: var(--accent); }
 #log tr.sel td { background: var(--tint); font-weight: 600; }
 
 /* terminals */
-.terminals { display: grid; grid-template-columns: repeat(auto-fit, minmax(590px, 1fr)); gap: 12px; }
+.terminals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(590px, 100%), 1fr)); gap: 12px; }
+.terminals > *, .queues > *, .cluster > * { min-width: 0; }
 .term-card { padding: 0; overflow: hidden; border-top: 3px solid var(--c); }
 .term-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; font-weight: 600; }
 .term-head span.hint { margin-left: auto; font-weight: 400; font-size: 13px; color: var(--text-secondary); }
@@ -190,22 +189,167 @@ td .swatch { display: inline-block; vertical-align: -1px; margin-right: 6px; }
 tr.lost td { color: var(--critical); }
 .empty { color: var(--text-secondary); padding: 10px; }
 .notice { border-color: var(--critical); }
+/* tabs: the simulator and the two theses */
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 24px 0; max-width: 1800px; margin: 0 auto;
+        border-bottom: 1px solid var(--border); background: var(--surface-0); }
+.tabs a { padding: 8px 16px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0;
+          color: var(--text-secondary); text-decoration: none; }
+.tabs a[aria-current="page"] { border-color: var(--border); background: var(--surface-1);
+                               color: var(--text-primary); font-weight: 600; }
+body.reading .tabs { position: sticky; top: 0; z-index: 30; }
+[hidden] { display: none !important; }
+
+/* guided use cases and the manual */
+.scenarios { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.scenario { display: flex; flex-direction: column; }
+.scenario p { font-size: 14px; color: var(--text-secondary); }
+.scenario ol { margin: 0 0 12px; padding-left: 20px; font-size: 13px; color: var(--text-secondary); }
+.scenario li { margin-bottom: 4px; }
+.scenario li.now { color: var(--text-primary); font-weight: 600; }
+.scenario li.done::marker { content: "\2713  "; color: var(--good); }
+.scenario.running { border-color: var(--good); }
+.scenario button, #status button { font: inherit; padding: 6px 14px; border: 1px solid var(--border);
+        border-radius: 6px; background: var(--surface-1); color: var(--text-primary); cursor: pointer; }
+.scenario button { margin-top: auto; align-self: flex-start; }
+.scenario button:hover:not(:disabled), #status button:hover { border-color: var(--good); }
+.scenario button:disabled { opacity: .5; cursor: default; }
+#status { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 14px;
+          border-left: 3px solid var(--good); padding-left: 12px; }
+#status .step { flex: 1 1 30em; color: var(--text-secondary); }
+#status b { color: var(--text-primary); }
+#status[data-state="failed"] { border-color: var(--critical); }
+details.manual summary { cursor: pointer; font-weight: 600; }
+details.manual p { margin-top: 10px; }
+details.manual ol { font-size: 14px; color: var(--text-secondary); max-width: 90ch; padding-left: 20px; }
+details.manual li { margin-bottom: 4px; }
+details.manual { margin-top: 12px; }
+details.manual dl { display: grid; grid-template-columns: minmax(9em, max-content) 1fr; gap: 6px 18px;
+                    font-size: 14px; margin: 12px 0; max-width: 100ch; }
+details.manual dt { font-weight: 600; }
+details.manual dd { margin: 0; color: var(--text-secondary); }
+/* the height of the controls that stay on top is measured in dkm-scenarios.js */
+main section { scroll-margin-top: calc(var(--controls-height, 60px) + 10px); }
+
+/* a thesis: its pages as sheets, the contents beside them */
+.reader { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 24px;
+          max-width: 1300px; margin: 0 auto; padding: 16px 24px 48px; align-items: start; }
+.toc { position: sticky; top: 56px; max-height: calc(100vh - 72px); overflow-y: auto; font-size: 13px; }
+.intro p { margin-bottom: 0; max-width: 110ch; }
+.toc h2 { margin-bottom: 4px; }
+.toc a { display: block; padding: 2px 0; color: var(--text-secondary); text-decoration: none; }
+.toc a:hover { color: var(--text-primary); }
+.toc a.d0 { color: var(--text-primary); font-weight: 600; margin-top: 6px; }
+.toc a.d1 { padding-left: 12px; }
+.sheets { display: flex; flex-direction: column; gap: 18px; }
+.sheet { position: relative; width: 100%; max-width: 900px; margin: 0 auto; background: #fff;
+         box-shadow: 0 2px 14px rgba(0,0,0,.6); container-type: inline-size; scroll-margin-top: 56px; }
+.sheet img { display: block; width: 100%; height: 100%; }
+/* the words, invisible on top of the picture: for searching and selecting */
+.sheet span { position: absolute; white-space: pre; color: transparent; line-height: 1;
+              transform-origin: 0 0; font-family: "Latin Modern Roman", Georgia, serif; }
+.sheet span::selection { background: rgba(51,140,237,.35); }
+@media (max-width: 800px) {
+  main { padding: 12px 12px 32px; }
+  .controls { margin: 14px 0 0; padding: 8px 0; gap: 6px; font-size: 13px; }
+  .controls button, .controls select { padding: 4px 8px; max-width: 100%; }
+  .controls .sep { display: none; }
+  .qrow { grid-template-columns: 8em auto; }
+  .qrow .qstate { grid-column: 1 / -1; }
+  details.manual dl { grid-template-columns: 1fr; gap: 2px; }
+  details.manual dd { margin-bottom: 8px; }
+  .reader { grid-template-columns: 1fr; padding: 12px; }
+  .toc { position: static; max-height: 220px; }
+}
 </style>
 </head>
 <body>
-<main>
+<nav class="tabs" aria-label="Sections">
+  <a href="#simulator" data-tab="simulator" aria-current="page">Simulator</a>
+  <a href="#thesis-2026" data-tab="thesis-2026">Thesis 2026 (English)</a>
+  <a href="#thesis-1999" data-tab="thesis-1999">Original thesis 1999 (German)</a>
+</nav>
+<div class="reader" id="thesis-2026" data-thesis="2026" hidden></div>
+<div class="reader" id="thesis-1999" data-thesis="1999" hidden></div>
+<main id="simulator">
+  <header class="card intro">
   <h1>DKM: five Linux kernels sharing their processes</h1>
   <p class="lede">Each terminal below is a PC emulated in this page, running Linux 7.4 with the
   DKM extension from a 1999 diploma thesis. A program started on one node may run on another:
   the node it was started on keeps a <em>shadow task</em> that owns the terminal and the files,
   the other node does the computing. The cable between them is JavaScript, so you can watch
-  what the kernels say to each other.</p>
+  what the kernels say to each other. Run one of the three use cases, or read
+  <a href="#thesis-2026">how it is built</a>.</p>
+  </header>
 
   <div id="file-notice" class="card notice" hidden>
     This page has to be served over HTTP, because it loads the emulator and the kernel image
     with fetch(). Run <code>python3 -m http.server 8080</code> in this directory and open
     <code>http://localhost:8080</code>.
   </div>
+
+  <section class="scenarios" id="scenarios" aria-label="Use cases">
+    <article class="card scenario" data-scenario="remote">
+      <h2>1 &middot; A program runs somewhere else</h2>
+      <p>You start <code>matrix</code> on node1, and node2 computes it. Every frame you see
+      in node1's console has crossed the wire. Takes about half a minute, then it runs until you stop it.</p>
+      <ol></ol>
+      <button type="button" disabled>run</button>
+    </article>
+    <article class="card scenario" data-scenario="network">
+      <h2>2 &middot; A bad network</h2>
+      <p>Six programs copy a file while every fifth packet is lost. The queues jam, the requests
+      are repeated, and in the end every checksum is right. Takes about a minute.</p>
+      <ol></ol>
+      <button type="button" disabled>run</button>
+    </article>
+    <article class="card scenario" data-scenario="crash">
+      <h2>3 &middot; Full load, two crashes, recovery</h2>
+      <p>Three nodes start more work than they can do alone, and it spreads over all five. Then two
+      nodes die in the middle of it, are restarted, and take their share again. Takes about two minutes.</p>
+      <ol></ol>
+      <button type="button" disabled>run</button>
+    </article>
+  </section>
+
+  <details class="card manual">
+    <summary>How the demo works, and what you are looking at</summary>
+    <p>Five emulated PCs boot the same small Linux in this tab. On each run two daemons.
+    <code>csd</code> tells the other nodes how loaded this one is and which programs it can run.
+    <code>ikcd</code> carries requests between the kernels.</p>
+    <ol>
+      <li>You start a registered program: <code>whereami</code>, <code>mandel</code>, <code>matrix</code>
+        or <code>dcat</code>. The kernel stops inside <code>execve()</code> and asks which node is best.</li>
+      <li>If it is another node, that one creates the process
+        (<code>PROC_CREAT_REQ</code>, <code>PROC_GO_REQ</code>). The process you started becomes its
+        <em>shadow task</em>: it runs no program any more, but keeps your terminal and files.</li>
+      <li>Whenever the program reads, writes or opens something, its kernel asks the shadow task to do
+        it (<code>SYSCALL_REQ</code>) and gets the result back (<code>SYSCALL_RET_REQ</code>).</li>
+      <li>Ctrl-C goes the other way (<code>SIGNAL_REQ</code>). When the program ends, the shadow task
+        ends with the same exit status (<code>EXIT_REQ</code>).</li>
+    </ol>
+    <dl>
+      <dt>Use cases</dt><dd>They reset the cluster, then type the commands for you. Every step waits until
+        its effect has really been seen, and says so if it was not.</dd>
+      <dt>Controls</dt><dd>Each button types a command into the console of the node chosen under
+        &ldquo;on&rdquo;. <em>placement</em> sends every registered program started there to one node,
+        instead of the one the load suggests.</dd>
+      <dt>Node cards</dt><dd>The load each node announces every two seconds, the programs it runs for others,
+        and its shadow tasks. <em>crash</em> cuts the power and the network cable at once.</dd>
+      <dt>The wire</dt><dd>A large dot is a request or its response, in the colour of its sender; small dots
+        are the load announcements. The number at each cable is what that node sends.</dd>
+      <dt>Consoles</dt><dd>Real shells on the five machines. Click one and type.</dd>
+      <dt>Queues</dt><dd>Requests waiting inside each ikcd. A worker repeats an unanswered request every
+        second, and everything queued behind it waits.</dd>
+      <dt>Packets</dt><dd>The requests field by field, and below them the list of all. Click a line to hold
+        that packet.</dd>
+      <dt>Background</dt><dd>The symbols fall in five bands, node1 on the left to node5 on the right. The more a
+        node's kernel says to the others, the denser, brighter and faster its band falls. A crashed node's band
+        goes dark.</dd>
+      <dt>Limits</dt><dd>Nobody tells a shadow task that the node running its program has died: it waits forever
+        and has to be removed with <code>kill -9</code>. All five machines share one thread of
+        your browser, so more nodes do not compute faster here.</dd>
+    </dl>
+  </details>
 
   <section class="controls" aria-label="Scenario">
     <label>on
@@ -238,28 +382,13 @@ tr.lost td { color: var(--critical); }
       </select>
     </label>
     <label><input type="checkbox" id="lossy" disabled> lose 20 % of the DKM packets</label>
-    <span class="sep"></span>
-    <span class="rainpick" role="group" aria-label="Background">background
-      <button type="button" data-rain="green"><i style="--rc:#28c86e"></i>green</button>
-      <button type="button" data-rain="blue"><i style="--rc:#4696ff"></i>blue</button>
-      <button type="button" data-rain="red"><i style="--rc:#f05050"></i>red</button>
-      <button type="button" data-rain="off">off</button>
-    </span>
+    <div id="status" hidden>
+      <span class="step" role="status"><b></b> <span></span></span>
+      <button type="button" id="stop-scenario">stop and reset</button>
+    </div>
   </section>
 
   <section class="cluster" id="cluster" aria-label="Nodes"></section>
-
-  <section class="card" aria-label="Queues">
-    <h2>Inside the ikcd: queues and workers</h2>
-    <div class="queues" id="queues"></div>
-    <p class="note">Each ikcd reports its queues twice a second; the hub adds which requests it
-    has seen leave without a response yet. A filled slot is a request waiting now, an outlined
-    one was waiting at some point in the last half second. A worker sends one request at a time
-    and repeats it every second until it is answered, so one lost packet holds up everything
-    queued behind it. Start the heavy I/O and switch packet loss on to see it, or crash a node
-    that runs something for another: nobody tells the others, the csd drops it from its list
-    after ten seconds without a hello packet, and requests to it are repeated in vain.</p>
-  </section>
 
   <section class="card wire" aria-label="Network">
     <h2>The wire</h2>
@@ -273,7 +402,19 @@ tr.lost td { color: var(--critical); }
 
   <section class="terminals" id="terminals" aria-label="Consoles"></section>
 
-  <section class="card" aria-label="Packets">
+  <section class="card" aria-label="Queues" id="queues-card">
+    <h2>Inside the ikcd: queues and workers</h2>
+    <div class="queues" id="queues"></div>
+    <p class="note">Each ikcd reports its queues twice a second; the hub adds which requests it
+    has seen leave without a response yet. A filled slot is a request waiting now, an outlined
+    one was waiting at some point in the last half second. A worker sends one request at a time
+    and repeats it every second until it is answered, so one lost packet holds up everything
+    queued behind it. Use case 2 shows it. A crashed node does not answer at all: the csd drops it from its
+    list after ten seconds without a hello packet, and a worker gives up on a request to it
+    after 30 seconds, or 4 if it was to create a process, which then runs at home.</p>
+  </section>
+
+  <section class="card" aria-label="Packets" id="packets">
     <h2>The packets as they pass
       <button type="button" id="flow-pause" class="mini">pause</button></h2>
     <div id="pktflow"><div class="empty">Waiting for the first request between two nodes.</div></div>
@@ -283,7 +424,7 @@ tr.lost td { color: var(--critical); }
     the flow and look at that packet.</p>
   </section>
 
-  <section class="card" aria-label="Messages">
+  <section class="card" aria-label="Messages" id="messages">
     <h2>What the kernels said
       <label style="font-weight:400;color:var(--text-secondary);margin-left:12px">
         <input type="checkbox" id="show-acks"> show responses</label>
@@ -294,7 +435,7 @@ tr.lost td { color: var(--critical); }
         <thead><tr><th>s</th><th>from</th><th>to</th><th>message</th><th>bytes</th><th>what</th></tr></thead>
         <tbody id="log"></tbody>
       </table>
-      <div class="empty" id="log-empty">Nothing yet. Start a program on node1.</div>
+      <div class="empty" id="log-empty">Nothing yet. Run a use case, or start a program on node1.</div>
     </div>
   </section>
 
@@ -315,5 +456,7 @@ tr.lost td { color: var(--critical); }
 <script src="dkm-hub.js"></script>
 <script src="dkm-demo.js"></script>
 <script src="dkm-rain.js"></script>
+<script src="dkm-scenarios.js"></script>
+<script src="dkm-reader.js"></script>
 </body>
 </html>

@@ -125,7 +125,7 @@ tasks:
       - node web/test/v86-cluster.cjs {{.NODES}}
 
   web:check:
-    desc: Open the demo page in headless Chromium and check it (needs chromium and puppeteer-core)
+    desc: Check the page, the use cases and the theses in headless Chromium (needs chromium and puppeteer-core)
     cmds:
       - sh scripts/web-check.sh
 
@@ -134,6 +134,11 @@ tasks:
     cmds:
       - python3 scripts/results2tex.py
       - cd thesis && latexmk -pdf -interaction=nonstopmode -halt-on-error dkm-2026.tex
+
+  thesis:pages:
+    desc: Draw the pages of both theses for the web page (needs poppler-utils, ghostscript, pkfix, cm-super, uv)
+    cmds:
+      - uv run --with pypdf scripts/thesis-pages.py
 
   clean:
     desc: Remove the built user programs and LaTeX by-products (not the kernel build)

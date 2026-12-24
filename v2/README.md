@@ -7,7 +7,8 @@ one node really run on another.
 
 - `thesis/dkm-2026.pdf` — the thesis, rewritten for this implementation.
 - `kernel/linux-7.4_dkm.patch` — the kernel change (against commit `36727e33d`, 7.4-rc6).
-- `web/` — the browser demo: five nodes in one page, each of which can be crashed.
+- `web/` — the browser demo: five nodes in one page, each of which can be crashed, with three
+  guided use cases, and both theses to read online.
 
 Nothing under `../src` or the original report was changed.
 
@@ -61,6 +62,7 @@ task web             # serve the browser demo on port 8080
 task web:test        # the cluster in the browser emulator, under Node.js
 task web:check       # the page itself in headless Chromium
 task thesis          # typeset thesis/dkm-2026.pdf from the last test run
+task thesis:pages    # draw the pages of both theses for the web page
 ```
 
 ## Build
@@ -134,6 +136,23 @@ python3 -m http.server 8080 --bind 0.0.0.0 -d web
 - From the sandbox: run it there, then on the host
   `sbx port publish claude-dkmp 8080:8080` and open <http://localhost:8080>.
 
+Three use cases run at the press of a button. They reset the cluster, type the commands, and wait
+until each effect has been seen (`dkm-scenarios.js`):
+
+1. **A program runs somewhere else.** `matrix`, started on node1 and pinned to node2; every
+   frame crosses the wire.
+2. **A bad network.** Six file copies while every fifth packet is lost: the queues jam, requests
+   are repeated, and the checksums still agree.
+3. **Full load, two crashes, recovery.** node1 to node3 start more work than they can do, it
+   spreads over all five nodes, node4 and node5 crash under it. The others drop them and carry on;
+   restarted, they are given work again. Shadow tasks whose program died wait forever and are
+   removed with `kill -9`.
+
+The tabs at the top open the two theses as they are laid out on paper, with a table of contents
+and text that can be searched. `scripts/thesis-pages.py` draws the pages into `web/thesis/`; run
+it after typesetting. The report of 1999 was printed with bitmap fonts, which are replaced by the
+outlines of the same fonts on the way.
+
 The page boots five nodes in the [v86](https://github.com/copy/v86) emulator, connects
 their network cards through `dkm-hub.js` and decodes the DKM packets that pass
 (`web/screenshot.png` shows it after `mandel` was started on node1 and ran on node2). It shows:
@@ -154,12 +173,16 @@ their network cards through `dkm-hub.js` and decodes the DKM packets that pass
   notice only by its silence, and anything they had running there hangs, which is the
   missing failure detection listed under Limits. Restart is a cold boot.
 
-The falling symbols in the background are `dkm-rain.js`; the colour buttons switch between
-green, blue, red and off.
+The falling symbols in the background (`dkm-rain.js`) come in five bands, node1 on the left. The
+more requests and responses a node's ikcd sends, the denser, brighter and faster its band falls;
+the band of a crashed node goes dark.
 
-Two checks exist for it: `node web/test/v86-cluster.cjs` runs the same emulator, images
-and hub without a browser, and `web/test/browser-check.cjs` drives the page in headless
-Chromium.
+Each node keeps its network address when it is restarted, as a real card would. v86 draws a new
+one at every boot; the others would send to the old address until their ARP entry expired.
+
+Three checks exist for it: `node web/test/v86-cluster.cjs` runs the same emulator, images
+and hub without a browser, `web/test/browser-check.cjs` drives the page in headless Chromium, and
+`web/test/scenarios-check.cjs` runs the use cases and opens the theses there.
 
 The nodes put their network card into promiscuous mode at boot. Under QEMU that changes
 nothing; v86's NE2000 does not deliver multicast frames otherwise, and the nodes would
@@ -180,6 +203,7 @@ This is a thesis prototype brought forward, not a product.
 - Ctrl-Z stops the remote process, but the shell on the origin node is not told.
 - There is no failure detection. If the remote node dies, the shadow task waits forever;
   if the origin node dies, the remote process is killed at its next forwarded operation.
+  A node that was restarted takes part again as soon as it has announced itself.
 - The binary has to exist on the remote node under the same path (the csd checks this).
 
 ## Third-party files
