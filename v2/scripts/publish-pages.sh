@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 SRC=v2-linux-7.4
 
 build() {
-    git archive HEAD:v2/web | tar -x -C "$1"
+    git -C .. archive HEAD:v2/web | tar -x -C "$1"
     rm -r "$1/test"
     rm "$1"/screenshot*.png
     git show HEAD:v2/NOTICE > "$1/NOTICE"
