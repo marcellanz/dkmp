@@ -58,6 +58,7 @@
 #define IKC_RESP_TIMEOUT_MS	1000	/* 5 s in 1999 */
 #define IKC_MSQ_ALARM		1
 #define IKC_GO_TIMEOUT		10	/* s a prepared process waits to be started */
+#define IKC_LATE_MAX		5	/* s a delayed request can still be under way */
 
 #define IKC_NR_OUT_WORKERS	3
 #define IKC_NR_IN_WORKERS	3

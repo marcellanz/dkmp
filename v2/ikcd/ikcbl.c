@@ -13,9 +13,16 @@
  * so a repetition that arrives in the meantime is not run in parallel, and
  * a request that is older than the last one is dropped instead of being
  * executed late.
+ *
+ * A node that was restarted counts from somewhere else, and to us that looks
+ * old in one half of all cases. A request cannot be under way for long,
+ * though: if the thread has been silent for IKC_LATE_MAX seconds, the number
+ * is not late but the first one of a new life. The sender repeats its request
+ * every second, so it gets through even if the node was back faster.
  */
 #include <stdlib.h>
 #include <sys/socket.h>
+#include <time.h>
 
 #include "ikcbl.h"
 #include "ikcl.h"
@@ -24,6 +31,14 @@ void ikcbl_init_bl(struct ikc_backlog_head *list_head)
 {
 	list_head->list = NULL;
 	pthread_mutex_init(&list_head->mutex, NULL);
+}
+
+static time_t ikcbl_now(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec;
 }
 
 static void ikcbl_unlink(struct ikc_backlog_head *list_head, struct ikc_backlog_list *e)
@@ -46,6 +61,7 @@ int ikcbl_check_request(struct ikc_backlog_head *list_head, struct ikc_request *
 			int sockfd)
 {
 	struct ikc_backlog_list *e;
+	time_t now = ikcbl_now();
 	unsigned int ahead;
 	int ret = IKCBL_NEW;
 
@@ -58,6 +74,7 @@ int ikcbl_check_request(struct ikc_backlog_head *list_head, struct ikc_request *
 	if (e) {
 		ahead = (request->seq_nbr - e->request->seq_nbr) & IKC_SEQ_MASK;
 		if (ahead == 0) {
+			e->when = now;
 			if (e->done && e->request->req == request->req) {
 				sendto(sockfd, e->request->resp_packet, e->request->resp_len, 0,
 				       (struct sockaddr *)&request->cliaddr, request->cli_len);
@@ -65,7 +82,7 @@ int ikcbl_check_request(struct ikc_backlog_head *list_head, struct ikc_request *
 			} else {
 				ret = IKCBL_DROP;
 			}
-		} else if (ahead > (IKC_SEQ_MASK + 1) / 2) {
+		} else if (ahead > (IKC_SEQ_MASK + 1) / 2 && now - e->when < IKC_LATE_MAX) {
 			ret = IKCBL_DROP;	/* an old request that was delayed */
 		} else if (e->done) {
 			/* a new request: forget the thread's last one */
@@ -83,6 +100,7 @@ int ikcbl_check_request(struct ikc_backlog_head *list_head, struct ikc_request *
 		if (!e)
 			ikc_log_exit(IKC_LOG, "ikcbl_check_request: unable to malloc\n");
 		e->request = request;
+		e->when = now;
 		e->next = list_head->list;
 		if (e->next)
 			e->next->prev = e;

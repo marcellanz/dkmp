@@ -10,6 +10,7 @@
 struct ikc_backlog_list {
 	struct ikc_request *request;	/* the last request of one sending thread */
 	int done;			/* its response is ready to be repeated */
+	time_t when;			/* when it was last received, CLOCK_MONOTONIC */
 	struct ikc_backlog_list *next;
 	struct ikc_backlog_list *prev;
 };
