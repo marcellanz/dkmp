@@ -114,6 +114,11 @@ tasks:
       - echo "open http://localhost:{{.PORT}} (from the host, after 'sbx port publish <sandbox> {{.PORT}}:{{.PORT}}' if this runs in a sandbox)"
       - python3 -m http.server {{.PORT}} --bind 0.0.0.0 -d web
 
+  web:publish:
+    desc: Publish the browser demo to GitHub Pages (branch gh-pages)
+    cmds:
+      - sh scripts/publish-pages.sh {{.CLI_ARGS}}
+
   web:test:
     desc: Run the cluster in the browser emulator under Node.js, without a browser
     cmds:

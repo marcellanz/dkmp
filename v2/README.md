@@ -121,7 +121,9 @@ csm node1 set .config.force_node node2   # pin placement (del to undo)
 
 ## Browser demo
 
-`web/` is a static site. It has to be served over HTTP:
+`web/` is a static site, published at <https://marcellanz.github.io/dkmp/> with
+`scripts/publish-pages.sh` (`task web:publish`), which publishes what is committed. It has to
+be served over HTTP:
 
 ```sh
 python3 -m http.server 8080 --bind 0.0.0.0 -d web
