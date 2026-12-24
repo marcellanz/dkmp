@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
- * dkm-rain.js: green falling symbols behind the page, busier with the network.
+ * dkm-rain.js: green falling symbols behind the page, busier with the cluster.
  *
  * The window is divided into one band per node, node1 on the left. Something
  * falls in it as long as the node lives. The more its kernel says to the
- * others, the more columns join in, the more drops there are in each, and the
- * brighter and faster they fall; the band of a crashed node goes dark.
- * dkm-demo.js calls DkmRain.rates() once a second with the requests and
- * responses each ikcd has sent per second.
+ * others and the more it computes, the more columns join in, the more drops
+ * there are in each, and the brighter and faster they fall; the band of a
+ * crashed node goes dark. dkm-demo.js calls DkmRain.show() once a second with
+ * the requests and responses each ikcd has sent per second, and with the
+ * loads from the hello packets.
  *
  * Drawn on one fixed canvas some ten times per second, so it takes next to
  * nothing from the emulators that share the page's thread. People who ask
@@ -23,6 +24,7 @@
     var INTERVAL = 90;          /* ms between steps */
     var NODES = 5;
     var BUSY = 40;              /* packets/s at which a band is at its fullest */
+    var LOADED = 1;             /* load average at which it is, too */
     var QUIET = 0.3;            /* how busy a band looks when its node says nothing */
     var DROPS = 4;              /* most drops in one column */
 
@@ -133,11 +135,16 @@
 
     window.DkmRain = {
         level: level,
-        /* packets per second of node1.., a negative number for a crashed one */
-        rates: function (list) {
-            for (var i = 0; i < list.length && i < NODES; i++)
-                target[i] = list[i] < 0 ? -1 :
-                    Math.min(1, Math.log(1 + list[i]) / Math.log(1 + BUSY));
+        /* packets per second and load of node1..; negative packets for a crashed
+         * one, no load before its first hello */
+        show: function (packets, loads) {
+            var i, talk, work;
+            for (i = 0; i < packets.length && i < NODES; i++) {
+                talk = Math.min(1, Math.log(1 + Math.max(0, packets[i])) / Math.log(1 + BUSY));
+                work = Math.min(1, Math.log(1 + 4 * (loads[i] || 0) / LOADED) / Math.log(5));
+                /* each adds to the other, and neither is needed for a full band */
+                target[i] = packets[i] < 0 ? -1 : 1 - (1 - talk) * (1 - work);
+            }
         },
     };
 
@@ -153,7 +160,7 @@
         setInterval(function () {
             var now = performance.now(), time = Math.min(5, (now - before) / INTERVAL);
             before = now;
-            if (!document.hidden && !document.body.classList.contains("reading")) step(time);
+            if (!document.hidden) step(time);
         }, INTERVAL);
     }
 })();

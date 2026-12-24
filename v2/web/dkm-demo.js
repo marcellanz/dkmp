@@ -809,14 +809,15 @@
             rate = (sample.sent[i] - old.sent[i]) * 1000 / (now - old.t);
             total += rate;
             /*
-             * The background shows what the kernels say to each other. The
+             * The background shows what the kernels say to each other, and
+             * how loaded they are. The
              * csd's ask each other for their data all the time, some 20
              * frames per second even when nothing runs: that is left out.
              */
             rates.push(nodes[i].down ? -1 : (sample.talk[i] - old.talk[i]) * 1000 / (now - old.t));
             rate_labels[i].textContent = nodes[i].down ? "cable dead" : rate.toFixed(rate < 10 ? 1 : 0) + " packets/s";
         }
-        if (window.DkmRain) DkmRain.rates(rates);
+        if (window.DkmRain) DkmRain.show(rates, nodes.map(function (n) { return n.load; }));
         rate_total.textContent = total.toFixed(total < 10 ? 1 : 0) + " packets/s in all";
     }
 

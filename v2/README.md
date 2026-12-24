@@ -192,8 +192,9 @@ their network cards through `dkm-hub.js` and decodes the DKM packets that pass
   missing failure detection listed under Limits. Restart is a cold boot.
 
 The falling symbols in the background (`dkm-rain.js`) come in five bands, node1 on the left. They
-always fall, also when nothing runs. The more requests and responses a node's ikcd sends, the
-denser, brighter and faster its band falls; the band of a crashed node goes dark.
+always fall, also when nothing runs. The more requests and responses a node's ikcd sends, and the
+higher its load, the denser, brighter and faster its band falls; the band of a crashed node goes
+dark. They fall behind the theses, too.
 
 Each node keeps its network address when it is restarted, as a real card would. v86 draws a new
 one at every boot; the others would send to the old address until their ARP entry expired.

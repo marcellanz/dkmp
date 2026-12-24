@@ -5,7 +5,7 @@
 //   NODE_PATH=<dir with puppeteer-core> node web/test/scenarios-check.cjs \
 //       [http://localhost:8080/] [directory for screenshots] [part ...]
 //
-// Parts: remote ring network crash queues stuck restart theses. They do not depend on each other
+// Parts: remote ring network crash queues stuck restart load theses. They do not depend on each other
 // and run at the same time, each in a browser of its own; all by default.
 "use strict";
 
@@ -322,6 +322,22 @@ const PARTS = {
         p.check("and six more after it was restarted", n === 6, n + " of 6");
     },
 
+    // a node that only computes, and says nothing to the others
+    async load(p) {
+        await p.open();
+        await p.wait(() => DkmDemo.nodes.every(n => n.ready), 60000);
+        await sleep(5000);
+        await p.page.evaluate(() => DkmDemo.send(3, "burn 40 & burn 40 &\n"));
+        p.check("node3 is loaded", await p.wait(() => DkmDemo.nodes[2].load >= 0.4, 60000));
+        await sleep(4000);
+        const l = await p.levels(), r = await p.rain();
+        const others = a => Math.max(...a.filter((v, i) => i !== 2));
+        p.check("the rain is denser for the node that computes", l[2] > others(l) + 0.3, JSON.stringify(l));
+        p.check("and it can be seen", r.green[2] > 1.5 * others(r.green), JSON.stringify(r));
+        p.lines.push("     levels " + JSON.stringify(l) + " " + JSON.stringify(r));
+        await p.shot("load");
+    },
+
     async theses(p) {
         await p.open("#thesis-1999/p13");
         for (const [year, pages, word] of [["1999", 60, "Verteilung"], ["2026", 37, "shadow task"]]) {
@@ -340,6 +356,8 @@ const PARTS = {
             await sleep(1500);
             p.check(year + ": the contents jump", await p.page.evaluate(() => scrollY > 1000));
             p.check(year + ": the text can be searched", await p.page.$eval(box + " .sheets", (e, w) => e.textContent.includes(w), word));
+            const rain = await p.rain();
+            p.check(year + ": the rain falls behind it", Math.min(...rain.moved) > 1, JSON.stringify(rain));
             await p.shot("thesis-" + year);
         }
         const at = await p.page.evaluate(() => scrollY);
