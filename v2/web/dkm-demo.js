@@ -12,6 +12,8 @@
     var LOAD_SCALE = 2;         /* the load meter is full at this one-minute load */
     var MAX_LOG_ROWS = 300;
     var SLOTS = 8;              /* queue slots drawn; more is written as a number */
+    var LOSS = [0, 0.5, 1, 2, 3, 5, 7.5, 10, 15, 20, 25, 30];       /* percent, the steps of the slider */
+    var QUEUES = { out: 3, "in": 3, repeat: 1000, room: 0 };        /* IKC_CONFIG_DEFAULT in ikc.h */
     var SVG = "http://www.w3.org/2000/svg";
 
     if (location.protocol === "file:") {
@@ -27,6 +29,7 @@
      * { origin, remote, orphan }. An orphan's remote node has crashed.
      */
     var tasks = {};
+    var ended = {};             /* the last program each shadow task had: "node1:57" -> "node2:61" */
     var selected_row = null;    /* the line of the list whose packet is held in the flow */
 
     function el(tag, attrs, text) {
@@ -75,6 +78,16 @@
         return q;
     }
 
+    /* the number of outgoing queues can be changed */
+    function set_out_queues(node, n) {
+        while (node.q_out.length > n) {
+            node.q_out.pop();
+            node.q_out_box.lastChild.remove();
+        }
+        while (node.q_out.length < n)
+            node.q_out.push(queue_row(node.q_out_box, "pending_out #" + (node.q_out.length + 1)));
+    }
+
     function make_queues(node) {
         var box = el("div", { style: "--c:" + node.colour });
         var head = el("div", { "class": "qnode-head" });
@@ -84,9 +97,10 @@
         head.appendChild(node.badge);
         box.appendChild(head);
         node.q_kernel = queue_row(box, "kernel requests");
+        node.q_out_box = el("div");
+        box.appendChild(node.q_out_box);
         node.q_out = [];
-        for (var i = 1; i <= 3; i++)        /* IKC_NR_OUT_WORKERS */
-            node.q_out.push(queue_row(box, "pending_out #" + i));
+        set_out_queues(node, QUEUES.out);
         node.q_in = queue_row(box, "pending_in");
         node.q_totals = el("div", { "class": "qtotals" }, "");
         box.appendChild(node.q_totals);
@@ -95,6 +109,7 @@
 
     /* power on: a new machine, plugged into the hub */
     function boot(node) {
+        node.settled = false;       /* its csd has not been told the queue settings */
         node.emu = new V86({
             wasm_path: "vendor/v86/v86.wasm",
             bios: { url: "vendor/bios/seabios.bin" },
@@ -191,6 +206,20 @@
 
         make_queues(node);
 
+        /* the same in one row, for when the cards are out of sight */
+        node.mini = el("div", { style: "--c:" + colour });
+        node.mini.appendChild(el("span", { "class": "swatch" }));
+        node.mini.appendChild(el("span", {}, name));
+        node.mini_value = el("b", {}, "–");
+        node.mini.appendChild(node.mini_value);
+        var mini_meter = el("div", { "class": "meter", "aria-hidden": "true" });
+        node.mini_fill = el("div");
+        mini_meter.appendChild(node.mini_fill);
+        node.mini.appendChild(mini_meter);
+        node.mini_jobs = el("span", { "class": "jobs", title: "programs it runs for other nodes" }, "+0");
+        node.mini.appendChild(node.mini_jobs);
+        document.getElementById("loads").appendChild(node.mini);
+
         var tcard = el("div", { "class": "card term-card", style: "--c:" + colour });
         var thead = el("div", { "class": "term-head" });
         thead.appendChild(el("span", { "class": "swatch" }));
@@ -236,7 +265,9 @@
             node.card.classList.add("down");
             node.load = 0;
             node.value.textContent = "–";
-            node.fill.style.width = "0";
+            node.fill.style.width = node.mini_fill.style.width = "0";
+            node.mini.className = "down";
+            node.mini_value.textContent = "crashed";
             node.runnable.textContent = "–";
             node.badge.className = "badge jam";
             node.badge.textContent = "\u2715 crashed";
@@ -248,6 +279,8 @@
             node.state.textContent = "booting";
             node.state.className = "node-state";
             node.card.classList.remove("down");
+            node.mini.className = "";
+            node.mini_value.textContent = "–";
             node.badge.className = "badge";
             node.badge.textContent = "no report yet";
             node.crash.textContent = "crash";
@@ -271,9 +304,10 @@
      * what the hub has seen on the wire.
      */
 
-    function paint_slots(slots, len, peak) {
+    function paint_slots(slots, len, peak, room) {
         for (var i = 0; i < slots.length; i++) {
-            slots[i].className = "slot" + (i < len ? " full" : (i < peak ? " peak" : ""));
+            slots[i].className = "slot" + (i < len ? " full" : (i < peak ? " peak" : "")) +
+                (room && i >= room ? " none" : "");
         }
     }
 
@@ -287,7 +321,8 @@
             ? st.kernel_pending + " task" + (st.kernel_pending > 1 ? "s" : "") + " asleep, waiting for an answer"
             : "none waiting";
 
-        for (i = 0; i < node.q_out.length && i < st.out.length; i++) {
+        set_out_queues(node, st.out.length);
+        for (i = 0; i < st.out.length; i++) {
             paint_slots(node.q_out[i].slots, st.out[i].len, st.out[i].peak);
             worst = Math.max(worst, st.out[i].peak);
             w = waiting[i + 1];
@@ -303,17 +338,18 @@
                 }
             } else {
                 text = st.out[i].busy ? "worker busy" : "worker idle";
+                if (i >= st.config.out) text = "is being emptied";
                 if (st.out[i].len > SLOTS) text += ", " + st.out[i].len + " waiting";
                 node.q_out[i].state.textContent = text;
             }
         }
 
-        paint_slots(node.q_in.slots, st.inq.len, st.inq.peak);
+        paint_slots(node.q_in.slots, st.inq.len, st.inq.peak, st.config.room);
         worst = Math.max(worst, st.inq.peak);
         node.q_in.state.textContent = st.inq.busy + " of " + st.inq.workers + " workers busy";
 
         node.q_totals.textContent = st.sent + " requests sent, " + st.received + " carried out for others, " +
-            st.repeats + " repeated";
+            st.repeats + " repeated" + (st.refused ? ", " + st.refused + " found pending_in full" : "");
 
         if (repeating || worst >= 4) {
             node.badge.className = "badge jam";
@@ -326,6 +362,64 @@
             node.badge.className = "badge";
             node.badge.textContent = "✓ flowing";
         }
+    }
+
+    /*
+     * The settings of the queues. The page puts them into the csd of each
+     * node over the network, so it does not matter what the consoles are
+     * busy with; the ikcd's fetch them from there and report what they use.
+     * A node that was restarted has forgotten them and is told again.
+     */
+
+    var wanted = Object.assign({}, QUEUES);
+    var KEYS = Object.keys(QUEUES);
+
+    function same_settings(a, b) {
+        return KEYS.every(function (k) { return a[k] === b[k]; });
+    }
+
+    function settle(node) {
+        var now = performance.now();
+        if (node.settled) return;
+        if (same_settings(node.stats.config, wanted)) {
+            node.settled = true;
+        } else if (!node.told || now - node.told > 2000) {
+            node.told = now;
+            hub.csd_set(node.id, ".config.ikcd",
+                        KEYS.map(function (k) { return k + "=" + wanted[k]; }).join(" "));
+        }
+    }
+
+    function show_settings() {
+        var missing = nodes.filter(function (n) { return !n.down && !n.settled; });
+        document.getElementById("queue-defaults").disabled = same_settings(wanted, QUEUES);
+        document.getElementById("queue-state").textContent = missing.length
+            ? "not yet in use on " + missing.map(function (n) { return n.name; }).join(", ") : "in use on every node";
+    }
+
+    function set_queues(settings) {
+        KEYS.forEach(function (k) {
+            wanted[k] = settings[k];
+            document.querySelector('[data-setting="' + k + '"]').value = settings[k];
+        });
+        nodes.forEach(function (n) {
+            n.settled = false;
+            n.told = 0;
+        });
+        show_settings();
+    }
+
+    /*
+     * The packets lost on purpose
+     */
+    function set_loss(percent) {
+        var i = 0, out = document.getElementById("loss-value"), slider = document.getElementById("loss");
+        while (i < LOSS.length - 1 && LOSS[i] < percent) i++;
+        hub.drop_percent = LOSS[i];
+        slider.value = i;
+        out.textContent = LOSS[i] + " %";
+        out.className = LOSS[i] ? "on" : "";
+        slider.setAttribute("aria-valuetext", LOSS[i] + " percent");
     }
 
     /*
@@ -508,6 +602,10 @@
         node.load = pkt.loadavg1;
         node.value.textContent = pkt.loadavg1.toFixed(2);
         node.fill.style.width = Math.min(100, pkt.loadavg1 / LOAD_SCALE * 100) + "%";
+        if (!node.down) {
+            node.mini_value.textContent = node.value.textContent;
+            node.mini_fill.style.width = node.fill.style.width;
+        }
         node.meter.setAttribute("aria-valuenow", pkt.loadavg1.toFixed(2));
         node.meter.title = "load averages: " + pkt.loadavg1.toFixed(2) + " (1 min), " +
             pkt.loadavg5.toFixed(2) + " (5 min), " + pkt.loadavg15.toFixed(2) + " (15 min)";
@@ -526,6 +624,7 @@
                 }
             }
             node.hosted.textContent = hosted;
+            node.mini_jobs.textContent = "+" + hosted;
             node.shadows.textContent = shadows;
             node.orphans.textContent = orphans ? "\u26a0 " + orphans + (orphans === 1 ? " waits" : " wait") +
                 " for a program that died with its node" : "";
@@ -543,6 +642,8 @@
             if (tasks[key].origin === node.name) delete tasks[key];
             else if (tasks[key].remote === node.name) tasks[key].orphan = true;
         }
+        for (key in ended)
+            if (key.indexOf(node.name + ":") === 0 || ended[key].indexOf(node.name + ":") === 0) delete ended[key];
         for (key in hub.waiting)
             if (hub.waiting[key].node === node.name) delete hub.waiting[key];
         count_tasks();
@@ -585,6 +686,7 @@
             node = node_by_name(pkt.node);
             if (node) {
                 node.stats = pkt;
+                settle(node);
                 show_queues(node);
             }
             return;
@@ -604,9 +706,15 @@
         if (pkt.lost) return;
         node = node_by_name(pkt.dst);
         if (pkt.kind === "PROC_GO_REQ" && pkt.go && node && !node.down) {
-            tasks[pkt.src + ":" + pkt.o_pid] = { origin: pkt.src, remote: pkt.dst, orphan: false };
+            /* it may be repeated although the program has run and ended */
+            if (ended[pkt.src + ":" + pkt.o_pid] !== pkt.dst + ":" + pkt.r_pid)
+                tasks[pkt.src + ":" + pkt.o_pid] = { origin: pkt.src, remote: pkt.dst, orphan: false };
+        } else if (pkt.kind === "RESP" && pkt.status && pkt.request && pkt.request.kind === "PROC_GO_REQ") {
+            /* refused: the node was restarted and does not know the program */
+            delete tasks[pkt.dst + ":" + pkt.request.o_pid];
         } else if (pkt.kind === "EXIT_REQ") {
             delete tasks[pkt.dst + ":" + pkt.o_pid];
+            ended[pkt.dst + ":" + pkt.o_pid] = pkt.src + ":" + pkt.r_pid;
         } else if (pkt.kind === "SIGNAL_REQ" && pkt.sig === 9) {
             delete tasks[pkt.src + ":" + pkt.o_pid];     /* a shadow task was killed */
         }
@@ -631,7 +739,7 @@
 
     function enable_controls() {
         var controls = document.querySelectorAll(
-            ".controls button[data-cmd], .controls button[data-key], .controls select, #lossy");
+            ".controls button[data-cmd], .controls button[data-key], .controls select");
         for (var i = 0; i < controls.length; i++) controls[i].disabled = false;
     }
 
@@ -651,9 +759,36 @@
         document.getElementById("flow-pause").addEventListener("click", function () {
             hold_flow(!flow_held);
         });
-        document.getElementById("lossy").addEventListener("change", function () {
-            hub.drop_percent = this.checked ? 20 : 0;
+        document.getElementById("dock-size").addEventListener("click", function () {
+            var tall = document.getElementById("dock").classList.toggle("tall"), flow = document.getElementById("pktflow");
+            this.textContent = tall ? "smaller" : "larger";
+            this.setAttribute("aria-pressed", tall);
+            flow.scrollTop = flow.scrollHeight;
         });
+        document.getElementById("loss").max = LOSS.length - 1;
+        document.getElementById("loss").addEventListener("input", function () {
+            set_loss(LOSS[this.value]);
+        });
+        document.querySelectorAll("[data-setting]").forEach(function (s) {
+            s.addEventListener("change", function () {
+                var now = Object.assign({}, wanted);
+                now[s.dataset.setting] = +s.value;
+                set_queues(now);
+            });
+        });
+        document.getElementById("queue-defaults").addEventListener("click", function () {
+            set_queues(QUEUES);
+        });
+        /* a browser that reloads a page may keep what was chosen before */
+        set_queues(QUEUES);
+        set_loss(0);
+    }
+
+    /* the loads in one row, as soon as the cards have gone behind the controls */
+    function show_loads() {
+        var cards = document.getElementById("cluster").getBoundingClientRect();
+        var controls = document.querySelector(".controls").getBoundingClientRect();
+        document.getElementById("loads").classList.toggle("show", cards.bottom < controls.bottom + 60);
     }
 
     /*
@@ -692,8 +827,10 @@
                 nodes[i].state.textContent = "silent";
             show_queues(nodes[i]);      /* keeps the waiting times moving */
         }
+        show_settings();
+        show_loads();                   /* the controls may have grown */
         document.getElementById("hub-stats").textContent =
-            hub.frames + " frames so far" + (hub.dropped ? ", " + hub.dropped + " lost." : ".");
+            hub.frames + " frames so far" + (hub.dropped ? ", " + hub.dropped + " lost" : "");
     }
 
     /* what the guided use cases (dkm-scenarios.js) need */
@@ -711,9 +848,10 @@
             var node = nodes[i - 1];
             if (!node.down) node.emu.serial0_send(text);
         },
-        lossy: function (on) {
-            document.getElementById("lossy").checked = on;
-            hub.drop_percent = on ? 20 : 0;
+        loss: set_loss,
+        /* without an argument: the defaults */
+        queues: function (settings) {
+            set_queues(Object.assign({}, QUEUES, settings));
         },
         placement: function (name) {
             document.getElementById("placement").value = name;
@@ -724,6 +862,7 @@
     for (var i = 1; i <= NODES; i++) nodes.push(make_node(i));
     setup_controls();
     setInterval(housekeeping, 500);
+    window.addEventListener("scroll", show_loads, { passive: true });
     setInterval(paint_flow, 200);
     setInterval(show_rates, 1000);
     requestAnimationFrame(animate);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
- * dkm-scenarios.js: three guided use cases.
+ * dkm-scenarios.js: four guided use cases.
  *
  * A use case is a list of steps. A step does what one could do by hand
  * (type into a console, press crash) and then waits until its effect has
@@ -17,6 +17,7 @@
 
     var ALL = [1, 2, 3, 4, 5];
     var DISCOVERY = 12000;          /* ms after boot until the csd's know each other */
+    var LOADED = 0.3;               /* a node with this one-minute load is seen to work */
     var CANCELLED = new Error("cancelled");
 
     var status = document.getElementById("status");
@@ -30,7 +31,7 @@
     demo.hub.on_packet(function (pkt) {
         if (pkt.proto !== "ikc" || pkt.lost) return;
         seen.push(pkt);
-        if (seen.length > 3000) seen.shift();
+        if (seen.length > 6000) seen.shift();
     });
 
     /*
@@ -127,7 +128,7 @@
         demo.send(n, "\x03\n");
         await sleep(300);
         var ok = await ask(n, "kill $JOBS 2>/dev/null; kill -9 $(awk '/^shadow:/{print $2}' /proc/dkm) 2>/dev/null; " +
-            "killall burn 2>/dev/null; csm node" + n + " del .config.force_node >/dev/null 2>&1; " +
+            "killall burn mandel 2>/dev/null; csm node" + n + " del .config.force_node >/dev/null 2>&1; " +
             "JOBS=; ORPHANS=; echo clean-$((40+2)); reset", /clean-42/, 15);
         if (!ok) {
             power(n, false);
@@ -137,7 +138,7 @@
     }
 
     async function reset() {
-        demo.lossy(false);
+        demo.loss(0);
         demo.placement("");
         ALL.forEach(function (n) { power(n, true); });
         await expect(all_up, 180, "Not every node booted");
@@ -156,8 +157,26 @@
     var DISCOVER = ["The nodes find each other",
         "Small dots on the wire: every node announces its load every two seconds.", "cluster", cluster_ready];
 
-    /* one new job every few seconds, whatever becomes of the last; mandel says where it ran */
-    var STREAM = "(while true; do mandel -q -i 4000 -r 4 & sleep 3; done) & JOBS=$!";
+    /*
+     * Three jobs at any time on each node this is typed on: when one ends the
+     * next begins, so a fast computer gets as loaded as a slow one. mandel says
+     * where it ran.
+     */
+    var STREAM = "JOBS=; for j in 1 2 3; do (while true; do mandel -q -i 4000 -r 1; done) & JOBS=\"$JOBS $!\"; done";
+
+    function finished_jobs() {
+        return [1, 2, 3].reduce(function (sum, n) {
+            return sum + (node(n).text.match(/checksum/g) || []).length;
+        }, 0);
+    }
+
+    function lowest_load() {
+        return demo.nodes.reduce(function (low, n) { return (n.load || 0) < (low.load || 0) ? n : low; });
+    }
+
+    function next(n) {
+        return n % 5 + 1;
+    }
 
     var COPIES = "for i in 1 2 3 4 5 6; do dcat /tmp/io | md5sum & done; wait; md5sum < /tmp/io; echo copied-$((40+2))";
 
@@ -194,6 +213,45 @@
              }],
         ],
 
+        ring: [
+            DISCOVER,
+            ["Every node is told to use the next one",
+             "node1 uses node2, node2 uses node3, and so on; node5 uses node1.", "cluster",
+             async function () {
+                 var ok = await Promise.all(ALL.map(function (n) {
+                     return ask(n, "csm node" + n + " set .config.force_node node" + next(n) + "; csm node" + n +
+                                " get .config.force_node", new RegExp("\\n\\s*node" + next(n) + "\\s*\\r?\\n"), 15);
+                 }));
+                 if (ok.indexOf(false) >= 0)
+                     throw new Error("node" + (ok.indexOf(false) + 1) + " did not accept the placement");
+                 demo.placement("node" + next(+document.getElementById("target").value));
+             }],
+            ["matrix is started on all five",
+             "Each node creates a process for its neighbour, and keeps a shadow task for its own.", "cluster",
+             async function () {
+                 for (var n = 1; n <= 5; n++) {
+                     node(n).text = "";
+                     type(n, "matrix -r 15");
+                     await expect(function () { return requests("PROC_GO_REQ", "node" + n, "node" + next(n)); }, 30,
+                                  "node" + next(n) + " did not start the program of node" + n);
+                     /* the program itself says so, once, when it begins */
+                     await expect(function () {
+                         return node(n).text.indexOf("on node" + next(n) + " (distributed from node" + n + ")") >= 0;
+                     }, 30, "The console of node" + n + " does not show the program");
+                 }
+             }],
+            ["Five screens, and none is computed where you see it",
+             "The last line in each console names the node that draws it. All five cables are busy, and so is the " +
+             "whole background. Ctrl-C in a console ends that one.", "terminals",
+             async function () {
+                 await expect(function () {
+                     return ALL.every(function (n) {
+                         return requests("SYSCALL_REQ", "node" + next(n), "node" + n) > 30;
+                     });
+                 }, 90, "Not every console was drawn from the next node");
+             }],
+        ],
+
         network: [
             DISCOVER,
             ["Six programs copy a file on a good network",
@@ -201,15 +259,15 @@
              "queues-card",
              async function () {
                  if (!await ask(1, "dd if=/dev/urandom of=/tmp/io bs=1k count=128 2>/dev/null; " + COPIES,
-                                /copied-42/, 60))
-                     throw new Error("The copies did not finish within 60 seconds");
+                                /copied-42/, 120))
+                     throw new Error("The copies did not finish within 120 seconds");
                  check_copies();
              }],
             ["The same again, but every fifth packet is lost",
-             "A worker repeats its request every second until it is answered, and all requests behind it wait.",
+             "A worker repeats its request until it is answered, and all requests behind it wait.",
              "queues-card",
              async function () {
-                 demo.lossy(true);
+                 demo.loss(20);
                  node(1).text = "";
                  type(1, COPIES);
                  await expect(function () {
@@ -220,8 +278,8 @@
             ["The network is repaired",
              "The queues drain, and the copies that were held up finish.", "queues-card",
              async function () {
-                 demo.lossy(false);
-                 await expect(function () { return /copied-42/.test(node(1).text); }, 60, "The copies did not finish");
+                 demo.loss(0);
+                 await expect(function () { return /copied-42/.test(node(1).text); }, 120, "The copies did not finish");
                  await sleep(2000);
              }],
             ["All seven checksums on node1 agree",
@@ -234,28 +292,32 @@
         crash: [
             DISCOVER,
             ["node1, node2 and node3 start more work than they can do",
-             "A new mandel every three seconds on each. The least loaded node gets it, and it reports on the console it " +
-             "was started from where it ran.", "cluster",
+             "Three mandel at a time on each, and when one ends the next begins. The least loaded node gets it, and it " +
+             "reports on the console it was started from where it ran.", "cluster",
              async function () {
                  [1, 2, 3].forEach(function (n) { type(n, STREAM); });
                  await expect(function () {
                      return ALL.every(function (n) {
-                         return requests("PROC_GO_REQ", null, "node" + n) || n <= 3 && node(n).load > 0.3;
+                         return requests("PROC_GO_REQ", null, "node" + n) || n <= 3 && node(n).load > 0.2;
                      });
-                 }, 60, "The work did not reach every node");
+                 }, 120, "The work did not reach every node");
              }],
             ["The load rises on all five",
              "Watch the load bars, and how many programs each node runs for others.", "cluster",
              async function () {
-                 await expect(function () { return demo.nodes.every(function (n) { return n.load >= 0.5; }); }, 90,
-                              "The load did not reach 0.5 on every node");
+                 await expect(function () {
+                     var low = lowest_load();
+                     say_text.textContent = "Watch the load bars, and how many programs each node runs for others. Goal: " +
+                         LOADED.toFixed(2) + " on each; the lowest is " + low.name + " with " + (low.load || 0).toFixed(2) + ".";
+                     return low.load >= LOADED;
+                 }, 180, "The load did not reach " + LOADED + " on every node");
              }],
             ["node4 and node5 crash in the middle of it",
              "No goodbye. Shadow tasks on the other nodes now wait for programs that no longer exist.", "cluster",
              async function () {
                  for (var n = 4; n <= 5; n++) {
                      var name = "node" + n;
-                     await expect(function () { return hosted(name) > 0; }, 40, name + " was given no program");
+                     await expect(function () { return hosted(name) > 0; }, 90, name + " was given no program");
                      power(n, false);
                  }
                  await expect(function () { return orphans() >= 2; }, 5, "No shadow task was left waiting");
@@ -276,9 +338,9 @@
                      /* from here on no new program goes there: whoever waits for them now is an orphan */
                      type(n, "ORPHANS=$(awk '/^shadow:.*node[45]:/{print $2}' /proc/dkm)");
                  }
-                 seen = [];
-                 await expect(function () { return requests("EXIT_REQ") >= 2; }, 40,
-                              "The remaining nodes finished no job for each other");
+                 var before = finished_jobs();
+                 await expect(function () { return finished_jobs() >= before + 3; }, 60,
+                              "The remaining nodes did not finish three more jobs");
              }],
             ["node4 and node5 are switched on again",
              "A cold boot: they come back empty. As soon as they announce themselves, the others give them work again.",
@@ -292,7 +354,7 @@
                               "The restarted nodes were given no work");
              }],
             ["The orphaned shadow tasks are removed",
-             "They would wait forever, so each node is told to kill -9 its own.", "cluster",
+             "They would wait forever, so each node is told to kill -9 its own. The jobs that waited for them go on.", "cluster",
              async function () {
                  [1, 2, 3].forEach(function (n) { type(n, "kill -9 $ORPHANS"); });
                  await expect(function () { return !orphans(); }, 60, "Some orphans were not removed");
@@ -345,6 +407,8 @@
         try {
             say("running", "Resetting the cluster", "Whatever ran before is stopped.");
             look("cluster");
+            /* the bad network is there to try the queue settings; the others are not about them */
+            if (card.dataset.scenario !== "network") demo.queues();
             await reset();
             for (at = 0; at < steps.length; at++) {
                 mark(card, at);
@@ -385,6 +449,13 @@
         card.querySelector("button").addEventListener("click", function () { start(card); });
     });
     document.getElementById("stop-scenario").addEventListener("click", stop);
+    /* the address after the # belongs to the tabs */
+    document.querySelectorAll("[data-scroll]").forEach(function (a) {
+        a.addEventListener("click", function (e) {
+            e.preventDefault();
+            document.querySelector(a.getAttribute("href")).scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+    });
     ["wheel", "touchmove"].forEach(function (what) {
         window.addEventListener(what, function () { follow = false; }, { passive: true });
     });

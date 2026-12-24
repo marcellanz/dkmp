@@ -7,7 +7,7 @@ one node really run on another.
 
 - `thesis/dkm-2026.pdf` — the thesis, rewritten for this implementation.
 - `kernel/linux-7.4_dkm.patch` — the kernel change (against commit `36727e33d`, 7.4-rc6).
-- `web/` — the browser demo: five nodes in one page, each of which can be crashed, with three
+- `web/` — the browser demo: five nodes in one page, each of which can be crashed, with four
   guided use cases, and both theses to read online.
 
 Nothing under `../src` or the original report was changed.
@@ -119,7 +119,20 @@ matrix                        # falling symbols, computed elsewhere; Ctrl-C ends
 echo hello | dcat             # stdin and stdout cross the network
 csm node1 tree .alive         # what node1 knows about the others
 csm node1 set .config.force_node node2   # pin placement (del to undo)
+csm node1 set .config.ikcd out=1 repeat=5000   # the queues of node1's ikcd (del: defaults)
 ```
+
+An ikcd asks its csd for `.config.ikcd` once a second and changes its queues while it runs:
+
+| Setting | Meaning | Default | Range |
+|---|---|---|---|
+| `out` | outgoing queues, each with a worker of its own | 3 | 1 to 8 |
+| `in` | workers on the incoming queue | 3 | 1 to 8 |
+| `repeat` | ms after which an unanswered request is repeated | 1000 (1999: 5000) | 100 to 10000 |
+| `room` | requests the incoming queue holds; what finds no room is dropped, and the sender repeats it | 0, any number | 0 to 1000 |
+
+Requests about one process stay in order when the number of queues changes: a new one joins the
+queue that still holds an earlier one.
 
 ## Browser demo
 
@@ -136,14 +149,17 @@ python3 -m http.server 8080 --bind 0.0.0.0 -d web
 - From the sandbox: run it there, then on the host
   `sbx port publish claude-dkmp 8080:8080` and open <http://localhost:8080>.
 
-Three use cases run at the press of a button. They reset the cluster, type the commands, and wait
+Four use cases run at the press of a button. They reset the cluster, type the commands, and wait
 until each effect has been seen (`dkm-scenarios.js`):
 
 1. **A program runs somewhere else.** `matrix`, started on node1 and pinned to node2; every
    frame crosses the wire.
-2. **A bad network.** Six file copies while every fifth packet is lost: the queues jam, requests
-   are repeated, and the checksums still agree.
-3. **Full load, two crashes, recovery.** node1 to node3 start more work than they can do, it
+2. **matrix on every node, none at home.** Each node's `matrix` is computed by the next node, node5's
+   by node1: five screens, and every cable is busy.
+3. **A bad network.** Six file copies while every fifth packet is lost: the queues jam, requests
+   are repeated, and the checksums still agree. Runs with the queue settings chosen on the page.
+4. **Full load, two crashes, recovery.** node1 to node3 keep three jobs each going, whatever the
+   speed of the computer, until every node has a load of 0.3. The work
    spreads over all five nodes, node4 and node5 crash under it. The others drop them and carry on;
    restarted, they are given work again. Shadow tasks whose program died wait forever and are
    removed with `kill -9`.
@@ -157,15 +173,17 @@ The page boots five nodes in the [v86](https://github.com/copy/v86) emulator, co
 their network cards through `dkm-hub.js` and decodes the DKM packets that pass
 (`web/screenshot.png` shows it after `mandel` was started on node1 and ran on node2). It shows:
 
-- the load of each node, from the hello packets;
+- the load of each node, from the hello packets; scrolled down, in one row under the controls;
 - the queues and workers inside each ikcd. The numbers come from the daemons themselves:
   started with `-m` (kernel command line `dkm.monitor`), an ikcd sends the state of its
   queues to the multicast group twice a second (UDP 7877). The hub adds which requests it
   has seen leave without a response, and how often they were repeated. "heavy I/O" together
-  with "lose 20 % of the DKM packets" makes the queues fill
-  (`web/screenshot-congested.png`);
-- one packet at a time, field by field, in the layout of the packet figures in the thesis;
-  click a line in the list of messages to look at that packet;
+  with packet loss makes the queues fill (`web/screenshot-congested.png`). The settings above
+  can be changed for all nodes; the page puts them into each csd over the network, so it does
+  not matter whether a console is busy;
+- the network, always at the bottom of the window: the wire with a slider for the packet loss (0 to
+  30 %, finer at the lower end), and next to it the packets, field by field, in the layout of the
+  packet figures in the thesis; click a line in the list of messages to look at that packet;
 - a list of every request between the kernels;
 - controls that type commands into the console of the node chosen under "on", among them
   an endless `while true; do whereami | dcat; done` and a button that sends Ctrl-C;

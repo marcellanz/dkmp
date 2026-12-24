@@ -83,14 +83,18 @@ function check(name, ok, detail) {
           JSON.stringify(badges));
 
     // heavy I/O with packet loss: queues must fill and be reported as congested
-    await page.click("#lossy");
+    const loss = step => page.$eval("#loss", (e, v) => {
+        e.value = v;
+        e.dispatchEvent(new Event("input", { bubbles: true }));
+    }, step);
+    await loss(9);                              // the tenth step: 20 %
     await page.click('button[data-cmd^="dd if=/dev/urandom"]');
     const jam = await page.waitForFunction(
         () => Array.from(document.querySelectorAll("#queues .badge")).some(e => /congested/.test(e.textContent)),
         { timeout: 60000 }).then(() => true, () => false);
     check("heavy I/O with packet loss shows up as congestion", jam);
     await page.screenshot({ path: SHOT.replace(/\.png$/, "-congested.png"), fullPage: true });
-    await page.click("#lossy");
+    await loss(0);
     await new Promise(r => setTimeout(r, 25000));
     // crash node5 and bring it back
     const crash = (await page.$$(".crash"))[4];

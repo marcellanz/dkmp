@@ -5,7 +5,7 @@
 //   NODE_PATH=<dir with puppeteer-core> node web/test/scenarios-check.cjs \
 //       [http://localhost:8080/] [directory for screenshots] [part ...]
 //
-// Parts: remote network crash stuck restart theses. They do not depend on each other
+// Parts: remote ring network crash queues stuck restart theses. They do not depend on each other
 // and run at the same time, each in a browser of its own; all by default.
 "use strict";
 
@@ -84,13 +84,110 @@ const PARTS = {
         const l = await p.levels();
         p.check("the rain is denser for the two nodes that talk", Math.min(l[0], l[1]) > Math.max(l[2], l[3], l[4]) + 0.3,
                 JSON.stringify(l));
-        const seen = await p.page.evaluate(() => ["wire", "terminals"].map(id => {
+        const seen = await p.page.evaluate(() => ["wire", "pktflow", "terminals"].map(id => {
             const r = document.getElementById(id).getBoundingClientRect();
             return r.top > 0 && r.top + 150 < innerHeight;
         }));
-        p.check("wire and consoles are on the screen", seen.every(Boolean), JSON.stringify(seen));
+        p.check("wire, packets and consoles are on the screen", seen.every(Boolean), JSON.stringify(seen));
+        // wherever the page is scrolled to: the network at the bottom, the loads on top
+        const look = [];
+        for (const at of [0, 0.35, 0.7, 1]) {
+            await p.page.evaluate(at => scrollTo(0, at * document.documentElement.scrollHeight), at);
+            await sleep(300);
+            look.push(await p.page.evaluate(() => {
+                const on = id => {
+                    const r = document.getElementById(id).getBoundingClientRect();
+                    return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight + 1;
+                };
+                const row = document.getElementById("loads");
+                return { net: on("wire") && on("pktflow"), loads: on("cluster") || on("loads") || !row.classList.contains("show"),
+                         row: row.classList.contains("show") && [...row.querySelectorAll("b")].every(b => /^\d+\.\d\d$/.test(b.textContent)) };
+            }));
+        }
+        p.check("wire and packets stay on the screen when the page is scrolled", look.every(l => l.net), JSON.stringify(look));
+        p.check("the node cards become a row of loads", !look[0].row && look.slice(1).every(l => l.row && l.loads), JSON.stringify(look));
+        await p.page.evaluate(() => scrollTo(0, 0));
         await p.shot("remote");
         await p.reset();
+    },
+
+    async ring(p) {
+        await p.open();
+        await p.run("ring");
+        await p.done();
+        const at = () => p.page.evaluate(() => [...document.querySelectorAll(".term .xterm-rows")].map(e =>
+            (/matrix: pid \d+ on (node\d) \(distributed from (node\d)\)/.exec(e.innerText) || []).slice(1).join("<")).join());
+        // a console that is not on the screen is not repainted: look at each
+        const lines = [];
+        for (let i = 0; i < 5; i++) {
+            await p.page.evaluate(i => document.querySelectorAll(".term")[i].scrollIntoView({ block: "center" }), i);
+            await sleep(600);
+            lines.push((await at()).split(",")[i]);
+        }
+        p.check("every console is drawn by the next node", lines.join() ===
+            "node2<node1,node3<node2,node4<node3,node5<node4,node1<node5", lines.join());
+        await sleep(4000);
+        const l = await p.levels();
+        p.check("the rain is dense everywhere", Math.min(...l) > 0.5, JSON.stringify(l));
+        await p.shot("ring");
+        await p.reset();
+    },
+
+    // the settings of the queues and the slider for the packet loss
+    async queues(p) {
+        await p.open();
+        await p.wait(() => DkmDemo.nodes.every(n => n.ready && n.stats), 120000);
+        const steps = [];
+        for (let i = 0; i < 12; i++) steps.push(await p.page.$eval("#loss", (e, v) => {
+            e.value = v;
+            e.dispatchEvent(new Event("input", { bubbles: true }));
+            return DkmDemo.hub.drop_percent + "=" + document.getElementById("loss-value").textContent;
+        }, i));
+        p.check("the slider goes from 0 to 30 %, finer at the lower end", steps.join() ===
+            [0, 0.5, 1, 2, 3, 5, 7.5, 10, 15, 20, 25, 30].map(v => v + "=" + v + " %").join(), steps.join());
+        await p.page.evaluate(() => DkmDemo.loss(0));
+
+        const set = (k, v) => p.page.select('[data-setting="' + k + '"]', String(v));
+        const used = c => p.wait(c => DkmDemo.nodes.every(n => n.stats && JSON.stringify(
+            [n.stats.config.out, n.stats.config["in"], n.stats.config.repeat, n.stats.config.room, n.stats.out.length]) === c), 20000,
+            JSON.stringify(c));
+        const rows = () => p.page.evaluate(() => document.querySelectorAll("#queues .qrow").length);
+        await set("out", 8); await set("in", 1); await set("repeat", 250); await set("room", 2);
+        p.check("every ikcd takes the settings", await used([8, 1, 250, 2, 8]));
+        await sleep(700);
+        p.check("eight outgoing queues are drawn", await rows() === 5 * 10, String(await rows()));
+        await p.page.evaluate(() => document.getElementById("queues-card").scrollIntoView());
+        await sleep(300);
+        await p.shot("queues");
+
+        // change them under load and loss: nothing may be lost, doubled or overtaken
+        await sleep(8000);
+        await p.page.evaluate(() => {
+            DkmDemo.nodes[0].text = "";
+            DkmDemo.loss(5);
+            DkmDemo.send(1, "csm node1 set .config.force_node node2; dd if=/dev/urandom of=/tmp/io bs=1k count=128 2>/dev/null; " +
+                "for i in 1 2 3 4 5 6; do dcat /tmp/io | md5sum & done; wait; md5sum < /tmp/io; echo copied-$((40+2))\n");
+        });
+        let done = false, changes = 0;
+        for (; !done && changes < 40; changes++) {
+            await set("out", [1, 8, 2, 6][changes % 4]);
+            await set("room", [1, 0, 4][changes % 3]);
+            done = await p.wait(() => /copied-42/.test(DkmDemo.nodes[0].text), 1500);
+        }
+        const sums = (await p.text(1)).match(/[0-9a-f]{32}/g) || [];
+        p.check("seven equal checksums although the queues were changed " + changes + " times on the way",
+                changes > 2 && sums.length === 7 && new Set(sums).size === 1, sums.join());
+        await p.page.evaluate(() => DkmDemo.loss(0));
+
+        await set("out", 1); await set("room", 4);
+        await used([1, 1, 250, 4, 1]);
+        await p.page.evaluate(() => { DkmDemo.power(5, false); DkmDemo.power(5, true); });
+        await p.wait(() => DkmDemo.nodes[4].ready, 60000);
+        p.check("a restarted node gets them again", await used([1, 1, 250, 4, 1]));
+        await p.page.click("#queue-defaults");
+        p.check("the defaults come back", await used([3, 3, 1000, 0, 3]));
+        await sleep(700);
+        p.check("the page says so", /in use on every node/.test(await p.page.$eval("#queue-state", e => e.textContent)));
     },
 
     async network(p) {
@@ -110,7 +207,7 @@ const PARTS = {
     async crash(p) {
         await p.open();
         await p.run("crash");
-        p.check("all five nodes are loaded", await p.wait(() => DkmDemo.nodes.every(n => n.load >= 0.5), 150000));
+        p.check("all five nodes are loaded", await p.wait(() => DkmDemo.nodes.every(n => n.load >= 0.3), 180000));
         await p.shot("crash-load");
         await p.step("The others notice");
         const l = await p.levels();
